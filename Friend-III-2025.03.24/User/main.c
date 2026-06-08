@@ -1,16 +1,15 @@
 /***********************************************************************
-ÎÄ¼þÃû³Æ£ºmain.C
-¹¦    ÄÜ£º°å×ÓÉÏµÄ 3¸öLEDÂÖÁ÷ÉÁË¸ 
-ÊµÑéÆ½Ì¨£º»ùÓÚSTM32F407VCT6 ¿ª·¢°å
-¿â°æ±¾  £ºV1.2.1 
+æ–‡ä»¶åç§°ï¼šmain.C
+åŠŸ    èƒ½ï¼šæ¿å­ä¸Šçš„ 3ä¸ªLEDè½®æµé—ªçƒ 
+å®žéªŒå¹³å°ï¼šåŸºäºŽSTM32F407VCT6 å¼€å‘æ¿
+åº“ç‰ˆæœ¬  ï¼šV1.2.1 
 ***********************************************************************/
 #include "main.h"	
 
-//³ÌÐò°æ±¾¶¨Òå
+//ç¨‹åºç‰ˆæœ¬å®šä¹‰
 unsigned char version[4]={0xF3,0xEE,0x00,0x01};
-unsigned char incou=0;
 
-// °Ñ°æ±¾Ð´Èë¹²Ïí¼Ä´æÆ÷¹©ÉÏÎ»»ú¶ÁÈ¡
+// æŠŠç‰ˆæœ¬å†™å…¥å…±äº«å¯„å­˜å™¨ä¾›ä¸Šä½æœºè¯»å–
 void ProgramVersion(void)
 {
 	usSRegHoldBuf[ProgramVersion0] = version[0];
@@ -20,10 +19,10 @@ void ProgramVersion(void)
 }
 
 /*******************************************************************************
-* º¯ Êý Ãû         : delay
-* º¯Êý¹¦ÄÜ		   : ÑÓÊ±º¯Êý£¬delay(6000000)ÑÓÊ±Ô¼1s
-* Êä    Èë         : i
-* Êä    ³ö         : ÎÞ
+* å‡½ æ•° å         : delay
+* å‡½æ•°åŠŸèƒ½		   : å»¶æ—¶å‡½æ•°ï¼Œdelay(6000000)å»¶æ—¶çº¦1s
+* è¾“    å…¥         : i
+* è¾“    å‡º         : æ— 
 *******************************************************************************/
 void delay(u32 i)	  
 {
@@ -32,29 +31,39 @@ void delay(u32 i)
 
 int main(void)
 {
-	/*
-		ÏµÍ³Ê±ÖÓÅäÖÃÔÚsystem_stm32f4xx.c ÎÄ¼þÖÐµÄSystemInit()º¯ÊýÖÐÊµÏÖ£¬¸´Î»ºóÖ±½ÓÔÚÆô¶¯ÎÄ¼þÖÐÔËÐÐ
-	*/
-	SystemInit();// ÏµÍ³Ê±ÖÓ³õÊ¼»¯
-	LED_Config(); // LED³õÊ¼»¯
-	KO_Config(); //Êä³ö¿ØÖÆ¶Ë¿Ú³õÊ¼»¯ 
-	KI_Configuration(); //ÊäÈë¶Ë¿Ú³õÊ¼»¯
-	HeightSensor_Config();// ADC¸ß¶È´«¸ÐÆ÷³õÊ¼»¯
-	//´®¿Ú³õÊ¼»¯
-	USART3_Configuration(9600); // RS485 µç»ú¿ØÖÆ
-	UART4_Configuration(115200);// ÉÏÎ»»úÍ¨ÐÅ      Ð­ÒéÐ´µÄÊÇ57600
-//	USART6_Configuration(9600);// ÍÓÂÝÒÇ    //´®¿Ú6ÍÓÂÝÒÇ³ÌÐò»á¿¨ËÀÖÐ¶ÏÀïÃæ£¬×¢ÊÍµôÒÔºó´®¿ÚËÄ¿ÉÒÔºÍÉÏÎ»»úÍ¨ÐÅ
-	TIM2_Configuration();	//¶¨Ê±Æ÷ÅäÖÃ
-	ProgramVersion(); // °æ±¾ºÅÐ´Èë¼Ä´æÆ÷
+	uint32_t lastHeartbeatTick = 0;
+	SystemInit();
+	LED_Config();
+	KO_Config();
+	KI_Configuration();
+	HeightSensor_Config();
+	USART3_Configuration(9600);
+	UART4_Configuration(115200);
+	USART6_Configuration(9600);
+	TIM2_Configuration();
+	ProgramVersion();
 	while (1)
 	{
-		if(incou == 10)
+		while(gControlTaskPending != 0U)
 		{
-			ToggleLED(LED1);
-			incou=0;
+			gControlTaskPending--;
+			BedRunCtrl();
 		}
-		
-		delay(2100000);//ÑÓÊ±Ô¼Îª1s
-		incou++;
+
+		/* FIX: 50mså‘¨æœŸä»»åŠ¡ç§»å‡ºå®šæ—¶å™¨ä¸­æ–­ï¼Œé¿å…åœ¨ISRé‡Œé˜»å¡žä¸²å£å’ŒADCå¤„ç†ã€‚ */
+		if(gPeriodicTaskPending != 0U)
+		{
+			gPeriodicTaskPending--;
+			ADC_Convert();
+			rs485_receive_data();
+			BedRunCtrl();
+			GetDriverRTInfo();
+
+			if((gPeriodicTaskTicks50ms - lastHeartbeatTick) >= 20U)
+			{
+				ToggleLED(LED1);
+				lastHeartbeatTick = gPeriodicTaskTicks50ms;
+			}
+		}
 	}
 }

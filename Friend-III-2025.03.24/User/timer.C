@@ -1,27 +1,39 @@
 
 #include  "main.h"
 
-//定义当前运行状态
 unsigned char CurrentState;
 unsigned char SentState=0,RecState=0,ABNormal=0,CMSentState=0;
+volatile uint8_t gPeriodicTaskPending = 0;
+volatile uint8_t gControlTaskPending = 0;
+volatile uint8_t gUpperCommValid = 0;
+volatile uint8_t gUpperCommLost = 0;
+volatile uint8_t gRs485WriteTimeout = 0;
+volatile uint8_t gPendingRs485ReadState = 0;
+volatile uint8_t gUart6Enabled = 0;
+volatile uint8_t gUart6Online = 0;
+volatile uint32_t gPeriodicTaskTicks50ms = 0;
+volatile uint32_t gLastUpperFrameTick = 0;
+volatile uint32_t gLastRs485WriteTick = 0;
+volatile uint32_t gLastRs485ReadTick = 0;
+volatile uint32_t gLastUart6FrameTick = 0;
 
-//定时器2配置
-//定时器溢出时间计算方法:Tout=((4999+1)*(8399+1))/Ft = 1s
-//Ft=定时器工作频率,单位:Mhz
+//瀹氭椂鍣?閰嶇疆
+//瀹氭椂鍣ㄦ孩鍑烘椂闂磋绠楁柟娉?Tout=((4999+1)*(8399+1))/Ft = 1s
+//Ft=瀹氭椂鍣ㄥ伐浣滈鐜?鍗曚綅:Mhz
 
 void TIM2_Configuration(void)
 {
 	TIM_TimeBaseInitTypeDef TIM_TimeBaseInitStructure;
 	NVIC_InitTypeDef NVIC_InitStructure;
 	
-	RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM2,ENABLE);  ///使能TIM2时钟
+	RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM2,ENABLE);  ///浣胯兘TIM2鏃堕挓
 	
-	TIM_TimeBaseInitStructure.TIM_Period = 49999; 	//自动重装载值
-	TIM_TimeBaseInitStructure.TIM_Prescaler = 83;  //定时器分频
-	TIM_TimeBaseInitStructure.TIM_CounterMode=TIM_CounterMode_Up; //向上计数模式
+	TIM_TimeBaseInitStructure.TIM_Period = 49999; 	//鑷姩閲嶈杞藉�?
+	TIM_TimeBaseInitStructure.TIM_Prescaler = 83;  //瀹氭椂鍣ㄥ垎棰?
+	TIM_TimeBaseInitStructure.TIM_CounterMode=TIM_CounterMode_Up; //鍚戜笂璁℃暟妯″紡
 	TIM_TimeBaseInitStructure.TIM_ClockDivision=TIM_CKD_DIV1; 
 	
-	TIM_TimeBaseInit(TIM2,&TIM_TimeBaseInitStructure);//初始化TIM2
+	TIM_TimeBaseInit(TIM2,&TIM_TimeBaseInitStructure);//鍒濆鍖朤IM2
 	
 	NVIC_PriorityGroupConfig(NVIC_PriorityGroup_2);
 	NVIC_InitStructure.NVIC_IRQChannel = TIM2_IRQn;
@@ -30,22 +42,155 @@ void TIM2_Configuration(void)
 	NVIC_InitStructure.NVIC_IRQChannelCmd = ENABLE;
 	NVIC_Init(&NVIC_InitStructure);
 	
-	TIM_ITConfig(TIM2,TIM_IT_Update,ENABLE); //允许定时器2更新中断
-	TIM_Cmd(TIM2,ENABLE); //使能定时器2
+	TIM_ITConfig(TIM2,TIM_IT_Update,ENABLE); //鍏佽瀹氭椂鍣?鏇存柊涓柇
+	TIM_Cmd(TIM2,ENABLE); //浣胯兘瀹氭椂鍣?
 }
 
 #define NS_REG_KEYSTATE 0x20
+#define KEY_STATE_ACTIVE              0x00FFU
+#define UPPER_COMM_TIMEOUT_TICKS      20U
+#define RS485_WRITE_TIMEOUT_TICKS      6U
+#define UART6_TIMEOUT_TICKS           40U
+#define LOWER_ERR_DOWNSTREAM_LINK     0x01U
+#define LOWER_ERR_UPPER_COMM_LOST     0x02U
+#define LOWER_ERR_RS485_EXCEPTION     0x04U
+#define LOWER_ERR_UART6_ABNORMAL      0x08U
+#define LOWER_ERR_DRIVER_ALARM        0x10U
+#define LOWER_ERR_RS485_TIMEOUT       0x20U
 
-static uint8_t lastlastkey=0,lastkey=0,curkey=0;
+static uint16_t lastlastkey=0,lastkey=0,curkey=0;
 static uint8_t keystatus=0;
 uint8_t keydata = 0;
-//读取按键开关状态
+
+static void RequestFastControl(uint8_t passCount)
+{
+	if(gControlTaskPending < passCount)
+	{
+		gControlTaskPending = passCount;
+	}
+}
+
+static uint8_t IsMotionCommandActive(void)
+{
+	if((usSRegHoldBuf[BEDRunControl] != CMD_BED_STOP) ||
+	   (usSRegHoldBuf[BEDZZZControl] != 0U) ||
+	   (usSRegHoldBuf[BEDFZZControl] != 0U) ||
+	   (usSRegHoldBuf[BEDPedalOrder] != 0U) ||
+	   (usSRegHoldBuf[BEDHeadrestOrder] != 0U))
+	{
+		return TRUE;
+	}
+
+	return FALSE;
+}
+
+static void UpdateErrorRegisters(void)
+{
+	uint8_t errCode = 0;
+	uint8_t hardwareState = 0;
+
+	if(usSRegHoldBuf[BEDMachineLink + 1] != 0U)
+	{
+		errCode |= LOWER_ERR_DOWNSTREAM_LINK;
+	}
+	if(gUpperCommLost != 0U)
+	{
+		errCode |= LOWER_ERR_UPPER_COMM_LOST;
+	}
+	if(ABNormal != 0U)
+	{
+		errCode |= LOWER_ERR_RS485_EXCEPTION;
+	}
+	if(gRs485WriteTimeout != 0U)
+	{
+		errCode |= LOWER_ERR_RS485_TIMEOUT;
+	}
+	if((gUart6Enabled != 0U) && (gUart6Online == 0U))
+	{
+		errCode |= LOWER_ERR_UART6_ABNORMAL;
+	}
+	if((usSRegHoldBuf[BEDFZZErrAlarm] != 0U) || (usSRegHoldBuf[BEDFZZErrAlarm + 1] != 0U))
+	{
+		errCode |= LOWER_ERR_DRIVER_ALARM;
+	}
+
+	if(GetKI(KI1) != 0U) hardwareState |= 1U << 0;
+	if(GetKI(KI2) != 0U) hardwareState |= 1U << 1;
+	if(GetKI(KI3) != 0U) hardwareState |= 1U << 2;
+	if(GetKI(KI4) != 0U) hardwareState |= 1U << 3;
+
+	usSRegHoldBuf[BEDHydraulicErr] = 0x00;
+	usSRegHoldBuf[BEDHydraulicErr + 1] = errCode;
+	usSRegHoldBuf[BEDHardwareEmerge] = 0x00;
+	usSRegHoldBuf[BEDHardwareEmerge + 1] = hardwareState;
+}
+
+static void HandleRuntimeProtection(void)
+{
+	if((gUpperCommValid != 0U) &&
+	   ((gPeriodicTaskTicks50ms - gLastUpperFrameTick) > UPPER_COMM_TIMEOUT_TICKS))
+	{
+		if(gUpperCommLost == 0U)
+		{
+			gUpperCommLost = 1;
+			if(IsMotionCommandActive() != FALSE)
+			{
+				RequestFastControl(5U);
+			}
+		}
+	}
+
+	if((CMSentState != 0U) &&
+	   ((gPeriodicTaskTicks50ms - gLastRs485WriteTick) > RS485_WRITE_TIMEOUT_TICKS))
+	{
+		CMSentState = 0U;
+		gRs485WriteTimeout = 1U;
+		ABNormal = 0x01;
+		RS485_ResetChannel();
+		if(IsMotionCommandActive() != FALSE)
+		{
+			RequestFastControl(5U);
+		}
+	}
+
+	if((gPendingRs485ReadState != 0U) &&
+	   ((gPeriodicTaskTicks50ms - gLastRs485ReadTick) > RS485_WRITE_TIMEOUT_TICKS))
+	{
+		gRs485WriteTimeout = 1U;
+		ABNormal = 0x01;
+		UpdateDownstreamLinkState(gPendingRs485ReadState, FALSE);
+		gPendingRs485ReadState = 0U;
+		RS485_ResetChannel();
+	}
+
+	if(gUart6Enabled != 0U)
+	{
+		if((gPeriodicTaskTicks50ms - gLastUart6FrameTick) <= UART6_TIMEOUT_TICKS)
+		{
+			gUart6Online = 1U;
+		}
+		else
+		{
+			gUart6Online = 0U;
+		}
+	}
+
+	UpdateErrorRegisters();
+}
+//璇诲彇鎸夐敭寮�鍏崇姸鎬?
 void GetKeyStatus(void)
 {
     uint16_t temp = 0;
-    // 从保持寄存器读取的16位状态（高8位+低8位拼接）
+    // 浠庝繚鎸佸瘎瀛樺櫒璇诲彇鐨?6浣嶇姸鎬侊紙楂?浣?浣?浣嶆嫾鎺ワ級
 	temp = ((usSRegHoldBuf[ArmDragKEYSTATE]<<8)|usSRegHoldBuf[ArmDragKEYSTATE+1]);
-      
+	if(temp != 0U)
+	{
+		temp = KEY_STATE_ACTIVE;
+	}
+
+	usSRegHoldBuf[BEDHeadPedalState] = (temp >> 8) & 0xFF;
+	usSRegHoldBuf[BEDHeadPedalState + 1] = temp & 0xFF;
+       
     lastlastkey = lastkey;
     lastkey = curkey;
     curkey = temp;
@@ -54,15 +199,15 @@ void GetKeyStatus(void)
     {
        case 0:     
        {
-          if((lastlastkey == 0) && (lastkey == 1) && (curkey == 1))
+          if((lastlastkey == 0U) && (lastkey == KEY_STATE_ACTIVE) && (curkey == KEY_STATE_ACTIVE))
           {
              keystatus = 1;
-                    
+                     
           }
        }break;
        case 1:   
        {
-          if((lastlastkey == 1) && (lastkey == 1) && (curkey == 1))
+          if((lastlastkey == KEY_STATE_ACTIVE) && (lastkey == KEY_STATE_ACTIVE) && (curkey == KEY_STATE_ACTIVE))
           {
              keystatus = 2;
              keydata = KEY_ENABLE_DRAGE;
@@ -89,142 +234,135 @@ uint8_t KeyGetKey(uint8_t to)
     return ret;
 }
 
-/* 获取床体控制任务需要的实时信息
-1、液压缸电机实时速度
-2、液压缸电机实时电流
-3、当前床体角度 由串口中断计算
-4、当前床体实时位置原始数据(AD采样得到的值,已经在AD采集函数中实现)
-5、当前床体实时位置真实值(经过计算后的值，距离地面的高度)
+/* 鑾峰彇搴婁綋鎺у埗浠诲姟闇�瑕佺殑瀹炴椂淇℃伅
+1銆佹恫鍘嬬几鐢垫満瀹炴椂閫熷害
+2銆佹恫鍘嬬几鐢垫満瀹炴椂鐢垫祦
+3銆佸綋鍓嶅簥浣撹搴?鐢变覆鍙ｄ腑鏂绠?
+4銆佸綋鍓嶅簥浣撳疄鏃朵綅缃師濮嬫暟鎹?AD閲囨牱寰楀埌鐨勫�?宸茬粡鍦ˋD閲囬泦鍑芥暟涓疄鐜?
+5銆佸綋鍓嶅簥浣撳疄鏃朵綅缃湡瀹炲�?缁忚繃璁＄畻鍚庣殑鍊硷紝璺濈鍦伴潰鐨勯珮搴?
 */
-// 轮询查询电机状态：液压、主振子、副振子、按键...
+// 杞鏌ヨ鐢垫満鐘舵�侊細娑插帇銆佷富鎸瓙銆佸壇鎸瓙銆佹寜閿?..
 static unsigned char counter = 0;
 
 void GetDriverRTInfo(void)
 {
-	eMBMasterReqErrCode err;
-	
-	if(CMSentState == 0)
-	{
-		switch(counter)
-		{
-			case 0:				
-			{
-				//YYGM_ADDR电机驱动器的地址0x01，查询实时PWM
-				err = ReqReadHoldingRegister( YYGM_ADDR,NS_REG_PWMSTA,1 );  
-				SentState = 1;
-				if(err == MB_MRE_NO_ERR)
-				{
-					// 请求发送成功：清除链路错误标志（第0位设为0）
-					usSRegHoldBuf[BEDMachineLink+1] &= ~(1<<0);
-				}
-				else
-				{
-					// 请求发送失败：链路错误标志（第0位设为1）
-					usSRegHoldBuf[BEDMachineLink+1] |= 1<<0;
-				}
-			}break;
-			case 1:				
-			{
-				err = ReqReadHoldingRegister( YYGM_ADDR,NS_REG_AMPSTA,1 );     //查询实时电流
-				SentState = 2;
-				if(err == MB_MRE_NO_ERR)
-				{
-					usSRegHoldBuf[BEDMachineLink+1] &= ~(1<<1);
-				}
-				else
-				{
-					usSRegHoldBuf[BEDMachineLink+1] |= 1<<1;
-				}			
-			}break;
-			case 2:				
-			{
-				err = ReqReadHoldingRegister( FZZ_ADDR,REG_SPD,1 );     //查询实时速度
-				SentState = 3;
-				if(err == MB_MRE_NO_ERR)
-				{
-					usSRegHoldBuf[BEDMachineLink+1] &= ~(1<<2);
-				}
-				else
-				{
-					usSRegHoldBuf[BEDMachineLink+1] |= 1<<2;
-				}	
-			}break;
-			case 3:				
-			{
-				err = ReqReadHoldingRegister( FZZ_ADDR,REG_AMPSTA,1 );     //查询实时电流
-				SentState = 4;
-				if(err == MB_MRE_NO_ERR)
-				{
-					usSRegHoldBuf[BEDMachineLink+1] &= ~(1<<3);
-				}
-				else
-				{
-					usSRegHoldBuf[BEDMachineLink+1] |= 1<<3;
-				}
-			}break;
-			case 4:				
-			{
-				err = ReqReadHoldingRegister( FZZ_ADDR,REG_ERRSTA,1 );     //查询错误报警信息
-				SentState = 5;
-				if(err == MB_MRE_NO_ERR)
-				{
-					usSRegHoldBuf[BEDMachineLink+1] &= ~(1<<4);
-				}
-				else
-				{
-					usSRegHoldBuf[BEDMachineLink+1] |= 1<<4;
-				}
-			}break;
-			case 5:				
-			{
-				err = ReqReadHoldingRegister( ZZZ_ADDR,NS_REG_SETSPEED,1 );     //查询实时速度
-				SentState = 6;
-				if(err == MB_MRE_NO_ERR)
-				{
-					usSRegHoldBuf[BEDMachineLink+1] &= ~(1<<5);
-				}
-				else
-				{
-					usSRegHoldBuf[BEDMachineLink+1] |= 1<<5;
-				}
-			}break;  
-			case 6:				
-			{
-				err = ReqReadHoldingRegister( ZZZ_ADDR,NS_REG_KEYSTATE,1 );     //查询按键状态
-				SentState = 7;
-				if(err == MB_MRE_NO_ERR)
-				{
-					usSRegHoldBuf[BEDMachineLink+1] &= ~(1<<6);
-				}
-				else
-				{
-					usSRegHoldBuf[BEDMachineLink+1] |= 1<<6;
-				}		
-			}break;  
-			default:break;		
-		}
-		if(counter < 6) counter++;
-		else counter = 0;	
-	}	
-  GetKeyStatus();//获取键值的意义？
+    eMBMasterReqErrCode err;
+    HandleRuntimeProtection();
+    if((CMSentState == 0U) && (gPendingRs485ReadState == 0U))
+    {
+        switch(counter)
+        {
+            case 0:
+            {
+                err = ReqReadHoldingRegister(YYGM_ADDR, NS_REG_PWMSTA, 1);
+                SentState = 1;
+                if(err == MB_MRE_NO_ERR)
+                {
+                    gPendingRs485ReadState = SentState;
+                    gLastRs485ReadTick = gPeriodicTaskTicks50ms;
+                }
+                else UpdateDownstreamLinkState(SentState, FALSE);
+            }break;
+            case 1:
+            {
+                err = ReqReadHoldingRegister(YYGM_ADDR, NS_REG_AMPSTA, 1);
+                SentState = 2;
+                if(err == MB_MRE_NO_ERR)
+                {
+                    gPendingRs485ReadState = SentState;
+                    gLastRs485ReadTick = gPeriodicTaskTicks50ms;
+                }
+                else UpdateDownstreamLinkState(SentState, FALSE);
+            }break;
+            case 2:
+            {
+                err = ReqReadHoldingRegister(FZZ_ADDR, REG_SPD, 1);
+                SentState = 3;
+                if(err == MB_MRE_NO_ERR)
+                {
+                    gPendingRs485ReadState = SentState;
+                    gLastRs485ReadTick = gPeriodicTaskTicks50ms;
+                }
+                else UpdateDownstreamLinkState(SentState, FALSE);
+            }break;
+            case 3:
+            {
+                err = ReqReadHoldingRegister(FZZ_ADDR, REG_AMPSTA, 1);
+                SentState = 4;
+                if(err == MB_MRE_NO_ERR)
+                {
+                    gPendingRs485ReadState = SentState;
+                    gLastRs485ReadTick = gPeriodicTaskTicks50ms;
+                }
+                else UpdateDownstreamLinkState(SentState, FALSE);
+            }break;
+            case 4:
+            {
+                err = ReqReadHoldingRegister(FZZ_ADDR, REG_ERRSTA, 1);
+                SentState = 5;
+                if(err == MB_MRE_NO_ERR)
+                {
+                    gPendingRs485ReadState = SentState;
+                    gLastRs485ReadTick = gPeriodicTaskTicks50ms;
+                }
+                else UpdateDownstreamLinkState(SentState, FALSE);
+            }break;
+            case 5:
+            {
+                err = ReqReadHoldingRegister(ZZZ_ADDR, NS_REG_SPDSTA, 1);
+                SentState = 6;
+                if(err == MB_MRE_NO_ERR)
+                {
+                    gPendingRs485ReadState = SentState;
+                    gLastRs485ReadTick = gPeriodicTaskTicks50ms;
+                }
+                else UpdateDownstreamLinkState(SentState, FALSE);
+            }break;
+            case 6:
+            {
+                err = ReqReadHoldingRegister(ZZZ_ADDR, NS_REG_KEYSTATE, 1);
+                SentState = 7;
+                if(err == MB_MRE_NO_ERR)
+                {
+                    gPendingRs485ReadState = SentState;
+                    gLastRs485ReadTick = gPeriodicTaskTicks50ms;
+                }
+                else UpdateDownstreamLinkState(SentState, FALSE);
+            }break;
+            case 7:
+            {
+                err = ReqReadHoldingRegister(ZZZ_ADDR, NS_REG_AMPSTA, 1);
+                SentState = 0x0D;
+                if(err == MB_MRE_NO_ERR)
+                {
+                    gPendingRs485ReadState = SentState;
+                    gLastRs485ReadTick = gPeriodicTaskTicks50ms;
+                }
+                else UpdateDownstreamLinkState(SentState, FALSE);
+            }break;
+            default:
+                break;
+        }
+        if(counter < 7U) counter++;
+        else counter = 0U;
+    }
+    GetKeyStatus();
 }
-
 unsigned char GPCount = 0,MoFlag = 0;
 
 
-//定时器2中断函数
-//每隔	time（50ms）中断一次
+//瀹氭椂鍣?涓柇鍑芥暟
+//姣忛殧	time锛?0ms锛変腑鏂竴娆?
 void TIM2_IRQHandler(void)
-{	
-	if(TIM_GetITStatus(TIM2,TIM_IT_Update) != RESET) 
-	{
-		TIM_ClearITPendingBit(TIM2,TIM_FLAG_Update);//清除定时器更新中断标志位,告知系统定时器更新中断已被处理
-		// AD高度采集
-		ADC_Convert();//启动一次AD转换   当AD转换完成后进行一次AD平滑滤波计算   把滤波后的数据更新到寄存器中
-		rs485_receive_data();//读取通信数据// 485接收解析
-		BedRunCtrl();			//控制运动// 床体运动控制
-		GetDriverRTInfo();		//查询状态信息// 电机状态轮询查询
-		
-	}	
+{
+    if(TIM_GetITStatus(TIM2,TIM_IT_Update) != RESET)
+    {
+        /* FIX: keep the ISR short and schedule the real work for main loop. */
+        TIM_ClearITPendingBit(TIM2,TIM_IT_Update);
+        gPeriodicTaskTicks50ms++;
+        if(gPeriodicTaskPending < 0xFFU)
+        {
+            gPeriodicTaskPending++;
+        }
+    }
 }
-

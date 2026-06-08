@@ -40,7 +40,7 @@ typedef int32_t LONG;
 #define FALSE           0
 #endif
 
-//¶¨ÒåÊı¾İ´æ´¢Î»ÖÃ¶¨Òå
+//å®šä¹‰æ•°æ®å­˜å‚¨ä½ç½®å®šä¹‰
 typedef enum
 {
 		
@@ -50,12 +50,12 @@ typedef enum
 		BEDPedalOrder,
 		BEDHeadrestOrder,
 		BEDEmergency,
-		BEDUpPWM,                            //´²ÉÏÉıPWM
-    	BEDDownPWM,                          //´²ÏÂ½µPWM
-		BEDHeadUpPWM,                        //´²Í·Éı·½ÏòPWMÖµ
-    	BEDTailUpPWM,                        //´²Î²Éı·½ÏòPWMÖµ
-    	BEDLeftLowPWM,                       //´²×óÇã·½ÏòPWMÖµ
-    	BEDRightLowPWM, 											//´²ÓÒÇã·½ÏòPWMÖµ
+		BEDUpPWM,                            //åºŠä¸Šå‡PWM
+    	BEDDownPWM,                          //åºŠä¸‹é™PWM
+		BEDHeadUpPWM,                        //åºŠå¤´å‡æ–¹å‘PWMå€¼
+    	BEDTailUpPWM,                        //åºŠå°¾å‡æ–¹å‘PWMå€¼
+    	BEDLeftLowPWM,                       //åºŠå·¦å€¾æ–¹å‘PWMå€¼
+    	BEDRightLowPWM, 											//åºŠå³å€¾æ–¹å‘PWMå€¼
 		  
     	BEDZZZCurrent = 0x20,
 		BEDFZZCurrent = 0x22,
@@ -85,8 +85,8 @@ typedef enum
 }_EEPROM_MAP;
 
 extern uint8_t usSRegHoldBuf[255];
-extern unsigned char RS485_buff[RS485_REC_BUFF_SIZE	] ;//ÓÃÓÚ½ÓÊÕÊı¾İ
-extern unsigned int RS485_rec_counter ;//ÓÃÓÚRS485½ÓÊÕ¼ÆÊı
+extern unsigned char RS485_buff[RS485_REC_BUFF_SIZE	] ;//ç”¨äºæ¥æ”¶æ•°æ®
+extern unsigned int RS485_rec_counter ;//ç”¨äºRS485æ¥æ”¶è®¡æ•°
 extern unsigned char RS485_sentbuff[8];
 extern int16_t BED_XANGLE,BED_YANGLE;
 
@@ -96,6 +96,9 @@ void USART3_Configuration(uint32_t ulBaudRate);
 void UART4_Configuration(uint32_t ulBaudRate);
 void USART6_Configuration(uint32_t ulBaudRate);
 extern void RS485_Motor_Send(unsigned char *send_buff,unsigned int length);
+extern void RS485_ResetChannel(void);
+extern void CancelPendingRs485Read(void);
+extern void UpdateDownstreamLinkState(uint8_t sentState, uint8_t online);
 extern void rs485_receive_data(void);
 extern eMBMasterReqErrCode ReqReadHoldingRegister( UCHAR ucSndAddr, USHORT usRegAddr, USHORT usNRegs );
 extern uint32_t PY_CRC_32_M(uint8_t *di, uint32_t len);

@@ -1,20 +1,28 @@
 #include "main.H"
 
 #define USART_DMA_USING		1
-#define USART_DMA_IDLE		0         //¿ÕÏĞ±êÖ¾
+#define USART_DMA_IDLE		0         //ç»Œæ´ªæ£½éå›§ç¹”
 
 #define USART3_RX_BUF_MAX          50
 #define USART3_TX_BUF_MAX          50
 #define UART4_RX_BUF_MAX           12
 #define UART4_TX_BUF_MAX           100 
 #define USART6_RX_BUF_MAX          50
+#define UART4_FRAME_HEADER0        0xFF
+#define UART4_FRAME_HEADER1        0xAA
+#define UART4_FRAME_HEADER2        0x00
+#define UART4_FRAME_FIXED_LEN      12
+#define MB_READ_RESP_LEN           7U
+#define MB_WRITE_RESP_LEN          8U
+#define MB_EXCEPTION_RESP_LEN      5U
+#define MB_EXCEPTION_MASK          0x80U
 
 #define UART_QUEUE_BUF_MAX          100
-#define UART_UPPER_QUEUE_MAX         20          //¶ÓÁĞ³¤¶È
+#define UART_UPPER_QUEUE_MAX         20          //é—ƒç†·åªé—€å®å®³
 
 uint8_t usSRegHoldBuf[255];
-unsigned char RS485_buff[RS485_REC_BUFF_SIZE];//ÓÃÓÚ½ÓÊÕÊı¾İ
-unsigned int RS485_rec_counter = 0;//ÓÃÓÚRS485½ÓÊÕ¼ÆÊı
+unsigned char RS485_buff[RS485_REC_BUFF_SIZE];//é¢ã„¤ç°¬éºãƒ¦æ•¹éç‰ˆåµ
+unsigned int RS485_rec_counter = 0;//é¢ã„¤ç°¬RS485éºãƒ¦æ•¹ç’â„ƒæšŸ
 unsigned char RS485_sentbuff[8]={0x01,0x06,0x00,0x40,0x03,0xE8,0x00,0x00};
 unsigned char ucMBFrame[10];
 uint8_t RegSentBuf[SEN_BUFF_SIZE];
@@ -34,82 +42,262 @@ u16 Usart6RxNum;
 
 typedef enum 
 {
-	kUART_QUEUE_IDLE = 0,              //Ã»ÓĞÒª´¦ÀíµÄÊı¾İ
-	kUART_QUEUE_FLAG,                  //ÓĞÒª´¦ÀíµÄÊı¾İ
+	kUART_QUEUE_IDLE = 0,              //å¨Œâ„ƒæ¹ç‘•ä½¸î˜©éå—™æ®‘éç‰ˆåµ
+	kUART_QUEUE_FLAG,                  //éˆå¤î›¦æ¾¶å‹­æ‚Šé¨å‹¬æšŸé¹?
 }UART_QUEUE_CMD;
 
 typedef struct  _usartQueueBuffer
 {
-	u8  uartQueueBuf[UART_QUEUE_BUF_MAX];        //·¢ËÍBUF
-	u16 uartQueueLen;                            //·¢ËÍÊı¾İ³¤¶È
+	u8  uartQueueBuf[UART_QUEUE_BUF_MAX];        //é™æˆ¦â‚¬ä¸…UF
+	u16 uartQueueLen;                            //é™æˆ¦â‚¬ä½¹æšŸé¹î‡€æš±æ´?
 	UART_QUEUE_CMD uartQueueCmdFlag;
 }UsartQueueBuffer;
-UsartQueueBuffer  UsartUpperRxBuf[UART_UPPER_QUEUE_MAX];  //½ÓÊÕÊı¾İ¶ÓÁĞ 
-UsartQueueBuffer  UsartUpperTxBuf[UART_UPPER_QUEUE_MAX];  //·¢ËÍÊı¾İ¶ÓÁĞ
+UsartQueueBuffer  UsartUpperRxBuf[UART_UPPER_QUEUE_MAX];  //éºãƒ¦æ•¹éç‰ˆåµé—ƒç†·åª 
+UsartQueueBuffer  UsartUpperTxBuf[UART_UPPER_QUEUE_MAX];  //é™æˆ¦â‚¬ä½¹æšŸé¹î‡€æ§¦é’?
 u8   UsartTxQueueOrder = 0;  
 u8   UsartRxQueueOrder = 0;
 u8 rxUpperOrder = 0;
 u8 sendUpperOrder = 0;
 
-u8 ComUpperRxDataBufRcv[UART_QUEUE_BUF_MAX];   //½ÓÊÕÊı¾İBUFfalo
+u8 ComUpperRxDataBufRcv[UART_QUEUE_BUF_MAX];   //éºãƒ¦æ•¹éç‰ˆåµBUFfalo
+static uint8_t gUpperRxStreamBuf[UART_QUEUE_BUF_MAX];
+static uint16_t gUpperRxStreamLen = 0U;
 
-/***************               µç»ú¿ØÖÆÍ¨ĞÅ²¿·Ö               ***************/
+/***************               é¢å«æº€éºÑƒåŸ—é–«æ°«ä¿Šé–®ã„¥å               ***************/
 /* ----------------------- Defines ------------------------------------------*/
-#define RS485_RX_EN 	GPIO_SetBits(GPIOE,GPIO_Pin_14)	//½ÓÊÕÊ¹ÄÜ
-#define RS485_TX_EN 	GPIO_ResetBits(GPIOE,GPIO_Pin_14) 	//·¢ËÍÊ¹ÄÜ
+#define RS485_RX_EN 	GPIO_SetBits(GPIOE,GPIO_Pin_14)	//éºãƒ¦æ•¹æµ£èƒ¯å…˜
+#define RS485_TX_EN 	GPIO_ResetBits(GPIOE,GPIO_Pin_14) 	//é™æˆ¦â‚¬ä½·å¨‡é‘³?
+static void ClearRs485Frame(void)
+{
+	memset(RS485_buff,0,sizeof(RS485_buff));
+	RS485_rec_counter = 0;
+}
+
+static uint8_t GetRs485ExpectedFrameLen(const unsigned char *frame, unsigned int frameLen)
+{
+	if(frameLen < 2U)
+	{
+		return 0U;
+	}
+
+	if(frame[1] == MB_FUNC_READ_HOLDING_REGISTER)
+	{
+		return MB_READ_RESP_LEN;
+	}
+
+	if(frame[1] == MB_FUNC_WRITE_REGISTER)
+	{
+		return MB_WRITE_RESP_LEN;
+	}
+
+	if((frame[1] == (MB_FUNC_READ_HOLDING_REGISTER | MB_EXCEPTION_MASK)) ||
+	   (frame[1] == (MB_FUNC_WRITE_REGISTER | MB_EXCEPTION_MASK)))
+	{
+		return MB_EXCEPTION_RESP_LEN;
+	}
+
+	return 0U;
+}
+
+static uint8_t Rs485FrameCrcOk(const unsigned char *frame, uint8_t frameLen)
+{
+	uint16_t frameCrc;
+	uint16_t calcCrc;
+
+	if(frameLen < 3U)
+	{
+		return FALSE;
+	}
+
+	frameCrc = ((uint16_t)frame[frameLen - 1] << 8) | frame[frameLen - 2];
+	calcCrc = usMBCRC16((uint8_t *)frame, (uint8_t)(frameLen - 2U));
+
+	return (frameCrc == calcCrc) ? TRUE : FALSE;
+}
+
+static uint8_t UpperFrameValid(const uint8_t *frame, uint16_t frameLen)
+{
+	uint32_t frameCrc;
+	uint32_t calcCrc;
+
+	if(frameLen != UART4_FRAME_FIXED_LEN)
+	{
+		return FALSE;
+	}
+
+	if((frame[0] != UART4_FRAME_HEADER0) ||
+	   (frame[1] != UART4_FRAME_HEADER1) ||
+	   (frame[2] != UART4_FRAME_HEADER2) ||
+	   (frame[10] != 0x0D) ||
+	   (frame[11] != 0x0A))
+	{
+		return FALSE;
+	}
+
+	calcCrc = PY_CRC_32_M((uint8_t *)frame, 6U);
+	frameCrc = ((uint32_t)frame[6] << 24) |
+	           ((uint32_t)frame[7] << 16) |
+	           ((uint32_t)frame[8] << 8) |
+	           frame[9];
+
+	return (frameCrc == calcCrc) ? TRUE : FALSE;
+}
+
+static void MarkUpperFrameAlive(void)
+{
+	gUpperCommValid = 1U;
+	gUpperCommLost = 0U;
+	gLastUpperFrameTick = gPeriodicTaskTicks50ms;
+}
+
+static void RequestControlTaskPasses(uint8_t passCount)
+{
+	if(gControlTaskPending < passCount)
+	{
+		gControlTaskPending = passCount;
+	}
+}
+
+static uint8_t UpperWriteTouchesMotion(uint8_t regAddr)
+{
+	switch(regAddr)
+	{
+		case BEDRunControl:
+		case BEDZZZControl:
+		case BEDFZZControl:
+		case BEDPedalOrder:
+		case BEDHeadrestOrder:
+		case BEDEmergency:
+		case BEDUpPWM:
+		case BEDDownPWM:
+		case BEDHeadUpPWM:
+		case BEDTailUpPWM:
+		case BEDLeftLowPWM:
+		case BEDRightLowPWM:
+			return TRUE;
+		default:
+			return FALSE;
+	}
+}
+
+static void HandleUpperWriteSideEffects(uint8_t regAddr, uint8_t value)
+{
+	if(UpperWriteTouchesMotion(regAddr) == FALSE)
+	{
+		return;
+	}
+
+	if((regAddr == BEDEmergency) && (value != 0U))
+	{
+		RequestControlTaskPasses(5U);
+		return;
+	}
+
+	if((regAddr == BEDRunControl) && (value == CMD_BED_STOP))
+	{
+		RequestControlTaskPasses(5U);
+		return;
+	}
+
+	RequestControlTaskPasses(1U);
+}
+
+void RS485_ResetChannel(void)
+{
+	ClearRs485Frame();
+	RS485_TX_EN;
+}
+
+void CancelPendingRs485Read(void)
+{
+	gPendingRs485ReadState = 0U;
+}
+
+void UpdateDownstreamLinkState(uint8_t sentState, uint8_t online)
+{
+	uint8_t linkMask = 0U;
+
+	switch(sentState)
+	{
+		case 0x01: linkMask = 1U << 0; break;
+		case 0x02: linkMask = 1U << 1; break;
+		case 0x03: linkMask = 1U << 2; break;
+		case 0x04: linkMask = 1U << 3; break;
+		case 0x05: linkMask = 1U << 4; break;
+		case 0x06: linkMask = 1U << 5; break;
+		case 0x07: linkMask = 1U << 6; break;
+		case 0x0D: linkMask = 1U << 7; break;
+		default:
+			break;
+	}
+
+	if(linkMask == 0U)
+	{
+		return;
+	}
+
+	if(online != 0U)
+	{
+		usSRegHoldBuf[BEDMachineLink + 1] &= (uint8_t)(~linkMask);
+	}
+	else
+	{
+		usSRegHoldBuf[BEDMachineLink + 1] |= linkMask;
+	}
+}
 
 void MYDMA_Config(DMA_Stream_TypeDef *DMA_Streamx,u32 chx,u32 par,u32 mar,u16 ndtr)
 { 
  
 	DMA_InitTypeDef  DMA_InitStructure;
 	
-	if((u32)DMA_Streamx > (u32)DMA2)//µÃµ½µ±Ç°streamÊÇÊôÓÚDMA2»¹ÊÇDMA1
+	if((u32)DMA_Streamx > (u32)DMA2)//å¯°æ¥€åŸŒè¤°æ’³å¢ streamé„îˆšç˜æµœå¶¥MA2æ©æ¨»æ§¸DMA1
 	{
-	  RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_DMA2,ENABLE);//DMA2Ê±ÖÓÊ¹ÄÜ 
+	  RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_DMA2,ENABLE);//DMA2éƒå •æŒ“æµ£èƒ¯å…˜ 
 		
 	}else 
 	{
-	  RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_DMA1,ENABLE);//DMA1Ê±ÖÓÊ¹ÄÜ 
+	  RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_DMA1,ENABLE);//DMA1éƒå •æŒ“æµ£èƒ¯å…˜ 
 	}
   DMA_DeInit(DMA_Streamx);
 	
-	while (DMA_GetCmdStatus(DMA_Streamx) != DISABLE){}//µÈ´ıDMA¿ÉÅäÖÃ 
+	while (DMA_GetCmdStatus(DMA_Streamx) != DISABLE){}//ç»›å¤Šç·ŸDMAé™îˆå¤ç¼ƒ?
 	
-  /* ÅäÖÃ DMA Stream */
-  DMA_InitStructure.DMA_Channel = chx;  //Í¨µÀÑ¡Ôñ
-  DMA_InitStructure.DMA_PeripheralBaseAddr = par;//DMAÍâÉèµØÖ·
-  DMA_InitStructure.DMA_Memory0BaseAddr = mar;//DMA ´æ´¢Æ÷0µØÖ·
-  DMA_InitStructure.DMA_DIR = DMA_DIR_PeripheralToMemory;//ÍâÉèµ½´æ´¢Æ÷Ä£Ê½
-  DMA_InitStructure.DMA_BufferSize = ndtr;//Êı¾İ´«ÊäÁ¿ 
-  DMA_InitStructure.DMA_PeripheralInc = DMA_PeripheralInc_Disable;//ÍâÉè·ÇÔöÁ¿Ä£Ê½
-  DMA_InitStructure.DMA_MemoryInc = DMA_MemoryInc_Enable;//´æ´¢Æ÷ÔöÁ¿Ä£Ê½
-  DMA_InitStructure.DMA_PeripheralDataSize = DMA_PeripheralDataSize_Byte;//ÍâÉèÊı¾İ³¤¶È:8Î»
-  DMA_InitStructure.DMA_MemoryDataSize = DMA_MemoryDataSize_Byte;//´æ´¢Æ÷Êı¾İ³¤¶È:8Î»
-  DMA_InitStructure.DMA_Mode = DMA_Mode_Circular;// Ê¹ÓÃÑ­»·Ä£Ê½£¬²»¿É²ÉÓÃÆÕÍ¨Ä£Ê½£¬²»ÖªÎªºÎ
-  DMA_InitStructure.DMA_Priority = DMA_Priority_Medium;//ÖĞµÈÓÅÏÈ¼¶
+  /* é–°å¶‡ç–† DMA Stream */
+  DMA_InitStructure.DMA_Channel = chx;  //é–«æ°¶äº¾é–«å¤‹å«¨
+  DMA_InitStructure.DMA_PeripheralBaseAddr = par;//DMAæ¾¶æ ¬î†•é¦æ¿æ½ƒ
+  DMA_InitStructure.DMA_Memory0BaseAddr = mar;//DMA ç€›æ¨ºåé£?é¦æ¿æ½ƒ
+  DMA_InitStructure.DMA_DIR = DMA_DIR_PeripheralToMemory;//æ¾¶æ ¬î†•é’æ¿ç“¨éŒã„¥æ«’å¦¯â€³ç´¡
+  DMA_InitStructure.DMA_BufferSize = ndtr;//éç‰ˆåµæµ¼çŠºç·­é–²?
+  DMA_InitStructure.DMA_PeripheralInc = DMA_PeripheralInc_Disable;//æ¾¶æ ¬î†•é—ˆç‚²î–ƒé–²å¿”Äå¯®?
+  DMA_InitStructure.DMA_MemoryInc = DMA_MemoryInc_Enable;//ç€›æ¨ºåé£ã„¥î–ƒé–²å¿”Äå¯®?
+  DMA_InitStructure.DMA_PeripheralDataSize = DMA_PeripheralDataSize_Byte;//æ¾¶æ ¬î†•éç‰ˆåµé—€å®å®³:8æµ£?
+  DMA_InitStructure.DMA_MemoryDataSize = DMA_MemoryDataSize_Byte;//ç€›æ¨ºåé£ã„¦æšŸé¹î‡€æš±æ´?8æµ£?
+  DMA_InitStructure.DMA_Mode = DMA_Mode_Circular;// æµ£è·¨æ•¤å¯°î†å¹†å¦¯â€³ç´¡é”›å±¼ç¬‰é™îˆå™°é¢ã„¦æ«˜é–«æ°­Äå¯®å¿¥ç´æ¶“å¶‡ç…¡æ¶“è½°ç¶
+  DMA_InitStructure.DMA_Priority = DMA_Priority_Medium;//æ¶“î… ç“‘æµ¼æ¨ºå›ç»¾?
   DMA_InitStructure.DMA_FIFOMode = DMA_FIFOMode_Disable;         
   DMA_InitStructure.DMA_FIFOThreshold = DMA_FIFOThreshold_Full;
-  DMA_InitStructure.DMA_MemoryBurst = DMA_MemoryBurst_Single;//´æ´¢Æ÷Í»·¢µ¥´Î´«Êä
-  DMA_InitStructure.DMA_PeripheralBurst = DMA_PeripheralBurst_Single;//ÍâÉèÍ»·¢µ¥´Î´«Êä
-  DMA_Init(DMA_Streamx, &DMA_InitStructure);//³õÊ¼»¯DMA Stream
+  DMA_InitStructure.DMA_MemoryBurst = DMA_MemoryBurst_Single;//ç€›æ¨ºåé£ã„§çŠé™æˆå´Ÿå¨†â€²ç´¶æˆ?
+  DMA_InitStructure.DMA_PeripheralBurst = DMA_PeripheralBurst_Single;//æ¾¶æ ¬î†•ç»ä½¸å½‚é—æ›Ÿî‚¼æµ¼çŠºç·­
+  DMA_Init(DMA_Streamx, &DMA_InitStructure);//é’æ¿†îé–æœŒMA Stream
 	
 } 
-//¿ªÆôÒ»´ÎDMA´«Êä
-//DMA_Streamx:DMAÊı¾İÁ÷,DMA1_Stream0~7/DMA2_Stream0~7 
-//ndtr:Êı¾İ´«ÊäÁ¿  
+//å¯®â‚¬éšîˆ™ç«´å¨†î“ŠMAæµ¼çŠºç·­
+//DMA_Streamx:DMAéç‰ˆåµå¨´?DMA1_Stream0~7/DMA2_Stream0~7 
+//ndtr:éç‰ˆåµæµ¼çŠºç·­é–²? 
 void MYDMA_Enable(DMA_Stream_TypeDef *DMA_Streamx,u16 ndtr)
 {
-	//ĞŞ¸Ä´«Êä²ÎÊı£¨ÈçÊı¾İÁ¿£©Ç°£¬±ØĞëÏÈÍ£Ö¹µ±Ç°´«Êä£¬·ñÔò¿ÉÄÜµ¼ÖÂÊı¾İ´íÂÒ»òÅäÖÃÊ§°Ü£¨DMA ÔÚÔËĞĞÖĞÊ±²¿·Ö¼Ä´æÆ÷²»¿ÉĞ´£©£¬¹Ø±ÕDMA´«Êä  
+	//æ·‡î†½æ•¼æµ¼çŠºç·­é™å‚›æšŸé”›å î›§éç‰ˆåµé–²å¿¥ç´šé“å¶ç´è¹‡å‘´ã€éå ä» å§ãˆ ç¶‹é“å¶„ç´¶æˆæ“„ç´éšï¹€å¯é™îˆå…˜ç€µè‰°åš§éç‰ˆåµé–¿æ¬è´¡é´æ ­å¤ç¼ƒî†¼ã‘ç’ãƒ¯ç´™DMA é¦ã„¨ç¹ç›å±¼è…‘éƒå •å„´é’å——ç˜ç€›æ¨ºæ«’æ¶“å¶…å½²éæ¬™ç´šé”›å±½å§é—‚ç’‚MAæµ¼çŠºç·­  
 	DMA_Cmd(DMA_Streamx, DISABLE);                      
 	
-	while (DMA_GetCmdStatus(DMA_Streamx) != DISABLE){}	//È·±£DMA¿ÉÒÔ±»ÉèÖÃ  
+	while (DMA_GetCmdStatus(DMA_Streamx) != DISABLE){}	//çº­î†»ç¹šDMAé™îˆ™äº’çšî‚¥î†•ç¼ƒ? 
 		
-	DMA_SetCurrDataCounter(DMA_Streamx,ndtr);          //Êı¾İ´«ÊäÁ¿  
+	DMA_SetCurrDataCounter(DMA_Streamx,ndtr);          //éç‰ˆåµæµ¼çŠºç·­é–²? 
  
-	DMA_Cmd(DMA_Streamx, ENABLE);                      //¿ªÆôDMA´«Êä 
+	DMA_Cmd(DMA_Streamx, ENABLE);                      //å¯®â‚¬éšç–MAæµ¼çŠºç·­ 
 }	
 
-//´®¿ÚÅäÖÃ
+//æ¶“æ’å½›é–°å¶‡ç–†
 void USART3_Configuration(uint32_t ulBaudRate)
 { 
 	
@@ -123,14 +311,14 @@ void USART3_Configuration(uint32_t ulBaudRate)
 
   	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_OUT;       //PE14
 	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-	GPIO_InitStructure.GPIO_OType = GPIO_OType_PP;  //ÍÆÍìÊä³ö
+	GPIO_InitStructure.GPIO_OType = GPIO_OType_PP;  //éºã„¦å°³æˆæ’³åš­
 	GPIO_InitStructure.GPIO_PuPd = GPIO_PuPd_NOPULL;
 	GPIO_InitStructure.GPIO_Pin = GPIO_Pin_14; 
 	GPIO_Init(GPIOE, &GPIO_InitStructure);
     
-	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF;    //¸´ÓÃ
+	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF;    //æ¾¶å¶‡æ•¤
 	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-	GPIO_InitStructure.GPIO_OType = GPIO_OType_PP; //ÍÆÍìÊä³ö
+	GPIO_InitStructure.GPIO_OType = GPIO_OType_PP; //éºã„¦å°³æˆæ’³åš­
 	GPIO_InitStructure.GPIO_PuPd = GPIO_PuPd_UP;
 	GPIO_InitStructure.GPIO_Pin = GPIO_Pin_8; 
 	GPIO_Init(GPIOD, &GPIO_InitStructure);
@@ -141,11 +329,11 @@ void USART3_Configuration(uint32_t ulBaudRate)
 	GPIO_PinAFConfig(GPIOD,GPIO_PinSource9,GPIO_AF_USART3);
     
 	USART_DeInit(USART3);	
-	USART_StructInit(&USART_InitStructure);             //ÔØÈëÄ¬ÈÏUSART²ÎÊı
-	USART_ClockStructInit(&USART_ClockInitStruct);      //ÔØÈëÄ¬ÈÏUSART²ÎÊı 
+	USART_StructInit(&USART_InitStructure);             //æè—‰å†æ¦›æ¨¿î…»USARTé™å‚›æšŸ
+	USART_ClockStructInit(&USART_ClockInitStruct);      //æè—‰å†æ¦›æ¨¿î…»USARTé™å‚›æšŸ 
   	USART_ClockInit(USART3,&USART_ClockInitStruct);
     
-  	USART_InitStructure.USART_BaudRate = ulBaudRate;    //ÉèÖÃ²¨ÌØÂÊ
+  	USART_InitStructure.USART_BaudRate = ulBaudRate;    //ç’å‰§ç–†å¨‰ãˆ¢å£’éœ?
 	USART_InitStructure.USART_WordLength = USART_WordLength_9b;
 	USART_InitStructure.USART_StopBits = USART_StopBits_1;
 	USART_InitStructure.USART_Parity = USART_Parity_Even;
@@ -160,24 +348,24 @@ void USART3_Configuration(uint32_t ulBaudRate)
 	NVIC_Init(&NVIC_InitStructure);
 	
 	USART_ITConfig(USART3, USART_IT_RXNE, ENABLE);
-	USART_ClearITPendingBit(USART3, USART_IT_TC);//Çå³ıÖĞ¶ÏTCÎ»
+	USART_ClearITPendingBit(USART3, USART_IT_TC);//å¨“å‘´æ«æ¶“î…ŸæŸ‡TCæµ£?
   	USART_Cmd(USART3, ENABLE);
 	
   	RS485_TX_EN;	  
 }
 
-/***************               ¸úÉÏÎ»»úÍ¨ĞÅ²¿·Ö               ***************/
+/***************               ç’ºç†¶ç¬‚æµ£å¶†æº€é–«æ°«ä¿Šé–®ã„¥å               ***************/
 /* ----------------------- Defines ------------------------------------------*/
-#define RS_485_RX_EN() 	GPIO_SetBits(GPIOE,GPIO_Pin_0)	//½ÓÊÕÊ¹ÄÜ
-#define RS_485_TX_EN() 	GPIO_ResetBits(GPIOE,GPIO_Pin_0) 	//·¢ËÍÊ¹ÄÜ
+#define RS_485_RX_EN() 	GPIO_SetBits(GPIOE,GPIO_Pin_0)	//éºãƒ¦æ•¹æµ£èƒ¯å…˜
+#define RS_485_TX_EN() 	GPIO_ResetBits(GPIOE,GPIO_Pin_0) 	//é™æˆ¦â‚¬ä½·å¨‡é‘³?
 
-//Çå¿ÕÊı¾İ
+//å¨“å‘¯â”–éç‰ˆåµ
 void DriveUartBuffClearInit(u8* p,u16 BufferSize)
 {
     memset(p,0,BufferSize);
 }
 
-/*³õÊ¼»¯´®¿Ú*/
+/*é’æ¿†îé–æ ¦è¦†é™?/
 void UART4_Configuration(uint32_t ulBaudRate)
 { 
   	GPIO_InitTypeDef        GPIO_InitStructure;
@@ -191,14 +379,14 @@ void UART4_Configuration(uint32_t ulBaudRate)
     
   	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_OUT;       //PE0
 	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-	GPIO_InitStructure.GPIO_OType = GPIO_OType_PP;  //ÍÆÍìÊä³ö
+	GPIO_InitStructure.GPIO_OType = GPIO_OType_PP;  //éºã„¦å°³æˆæ’³åš­
 	GPIO_InitStructure.GPIO_PuPd = GPIO_PuPd_NOPULL;
 	GPIO_InitStructure.GPIO_Pin = GPIO_Pin_0; 
 	GPIO_Init(GPIOE, &GPIO_InitStructure);
     
-	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF;    //¸´ÓÃ
+	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF;    //æ¾¶å¶‡æ•¤
 	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-	GPIO_InitStructure.GPIO_OType = GPIO_OType_PP; //ÍÆÍìÊä³ö
+	GPIO_InitStructure.GPIO_OType = GPIO_OType_PP; //éºã„¦å°³æˆæ’³åš­
 	GPIO_InitStructure.GPIO_PuPd = GPIO_PuPd_UP;
 	GPIO_InitStructure.GPIO_Pin = GPIO_Pin_10; 
 	GPIO_Init(GPIOC, &GPIO_InitStructure);
@@ -209,10 +397,10 @@ void UART4_Configuration(uint32_t ulBaudRate)
 	GPIO_PinAFConfig(GPIOC,GPIO_PinSource11,GPIO_AF_UART4);
 	
 
-	USART_InitStructure.USART_BaudRate = ulBaudRate;//ÉèÖÃ²¨ÌØÂÊ
+	USART_InitStructure.USART_BaudRate = ulBaudRate;//ç’å‰§ç–†å¨‰ãˆ¢å£’éœ?
 	USART_InitStructure.USART_WordLength = USART_WordLength_8b;
 	USART_InitStructure.USART_StopBits = USART_StopBits_1;
-	USART_InitStructure.USART_Parity = USART_Parity_No;//ÎŞ¼ìÑé
+	USART_InitStructure.USART_Parity = USART_Parity_No;//éƒçŠ³î—…æ¥ ?
 	USART_InitStructure.USART_HardwareFlowControl = USART_HardwareFlowControl_None;
 	USART_InitStructure.USART_Mode = USART_Mode_Rx | USART_Mode_Tx;
 	USART_Init(UART4,&USART_InitStructure); 	
@@ -223,27 +411,28 @@ void UART4_Configuration(uint32_t ulBaudRate)
   	NVIC_InitStructure.NVIC_IRQChannelCmd = ENABLE;  
   	NVIC_Init(&NVIC_InitStructure);
 	
-	USART_ITConfig(UART4, USART_IT_RXNE, ENABLE); 
+	/* FIX: æ¶“å©ç¶…éˆçƒ˜å§¤é‚å›§æµç€¹?2ç€›æ¥„å¦­é”›å±¾å¸´é€æœµæ°¦ç¼æ© MAç€¹å±¾åšé”›å²„ä¼©éå¶†ç˜¡æ¶“î„ç“§é‘ºå‚å…˜é–²å¶‡ç–†DMAç’â„ƒæšŸéŠ†?*/
+	USART_ITConfig(UART4, USART_IT_RXNE, DISABLE); 
 	
 	DriveUartBuffClearInit(Uart4RxBuf,UART4_RX_BUF_MAX);			
 	DriveUartBuffClearInit(Uart4TxBuf,UART4_TX_BUF_MAX);
 	
 	DMA_DeInit(DMA1_Stream2);	 
-    /* ÅäÖÃ DMA Stream */    
-  	DMA_InitStructure.DMA_Channel             = DMA_Channel_4;               /* ÅäÖÃDMAÍ¨µÀ4 */
-  	DMA_InitStructure.DMA_PeripheralBaseAddr  = (uint32_t)(&(UART4->DR));    /* Ô´ */
-  	DMA_InitStructure.DMA_Memory0BaseAddr     = (uint32_t)Uart4RxBuf;        /* Ä¿µÄ */
-  	DMA_InitStructure.DMA_DIR                 = DMA_DIR_PeripheralToMemory;    /* ·½Ïò */
-  	DMA_InitStructure.DMA_BufferSize          = UART4_RX_BUF_MAX;                    /* ³¤¶È */                  
-  	DMA_InitStructure.DMA_PeripheralInc       = DMA_PeripheralInc_Disable;    /* ÍâÉèµØÖ·ÊÇ·ñ×ÔÔö */
-  	DMA_InitStructure.DMA_MemoryInc           = DMA_MemoryInc_Enable;         /* ÄÚ´æµØÖ·ÊÇ·ñ×ÔÔö */
-  	DMA_InitStructure.DMA_PeripheralDataSize  = DMA_PeripheralDataSize_Byte;  /* Ä¿µÄÊı¾İ´ø¿í */
-  	DMA_InitStructure.DMA_MemoryDataSize      = DMA_MemoryDataSize_Byte;      /* Ô´Êı¾İ¿í¶È */
-  	DMA_InitStructure.DMA_Mode                = DMA_Mode_Normal;              /* µ¥´Î´«ÊäÄ£Ê½/Ñ­»·´«ÊäÄ£Ê½ */
-  	DMA_InitStructure.DMA_Priority            = DMA_Priority_Medium;        /* DMAÓÅÏÈ¼¶ */
-  	DMA_InitStructure.DMA_FIFOMode            = DMA_FIFOMode_Disable;          /* FIFOÄ£Ê½/Ö±½ÓÄ£Ê½ */
-  	DMA_InitStructure.DMA_FIFOThreshold       = DMA_FIFOThreshold_HalfFull;   /* FIFO´óĞ¡ */
-  	DMA_InitStructure.DMA_MemoryBurst         = DMA_MemoryBurst_Single;       /* µ¥´Î´«Êä */
+    /* é–°å¶‡ç–† DMA Stream */    
+  	DMA_InitStructure.DMA_Channel             = DMA_Channel_4;               /* é–°å¶‡ç–†DMAé–«æ°¶äº¾4 */
+  	DMA_InitStructure.DMA_PeripheralBaseAddr  = (uint32_t)(&(UART4->DR));    /* å©§?*/
+  	DMA_InitStructure.DMA_Memory0BaseAddr     = (uint32_t)Uart4RxBuf;        /* é©î†¾æ®‘ */
+  	DMA_InitStructure.DMA_DIR                 = DMA_DIR_PeripheralToMemory;    /* é‚ç‘°æ‚œ */
+  	DMA_InitStructure.DMA_BufferSize          = UART4_RX_BUF_MAX;                    /* é—€å®å®³ */                  
+  	DMA_InitStructure.DMA_PeripheralInc       = DMA_PeripheralInc_Disable;    /* æ¾¶æ ¬î†•é¦æ¿æ½ƒé„îˆšæƒé‘·î„î–ƒ */
+  	DMA_InitStructure.DMA_MemoryInc           = DMA_MemoryInc_Enable;         /* éå‘­ç“¨é¦æ¿æ½ƒé„îˆšæƒé‘·î„î–ƒ */
+  	DMA_InitStructure.DMA_PeripheralDataSize  = DMA_PeripheralDataSize_Byte;  /* é©î†¾æ®‘éç‰ˆåµç”¯ï¹€î†” */
+  	DMA_InitStructure.DMA_MemoryDataSize      = DMA_MemoryDataSize_Byte;      /* å©§æ„­æšŸé¹î†¼î†”æ´?*/
+  	DMA_InitStructure.DMA_Mode                = DMA_Mode_Normal;              /* é—æ›Ÿî‚¼æµ¼çŠºç·­å¦¯â€³ç´¡/å¯°î†å¹†æµ¼çŠºç·­å¦¯â€³ç´¡ */
+  	DMA_InitStructure.DMA_Priority            = DMA_Priority_Medium;        /* DMAæµ¼æ¨ºå›ç»¾?*/
+  	DMA_InitStructure.DMA_FIFOMode            = DMA_FIFOMode_Disable;          /* FIFOå¦¯â€³ç´¡/é©å­˜å¸´å¦¯â€³ç´¡ */
+  	DMA_InitStructure.DMA_FIFOThreshold       = DMA_FIFOThreshold_HalfFull;   /* FIFOæ¾¶Ñƒçš¬ */
+  	DMA_InitStructure.DMA_MemoryBurst         = DMA_MemoryBurst_Single;       /* é—æ›Ÿî‚¼æµ¼çŠºç·­ */
   	DMA_InitStructure.DMA_PeripheralBurst     = DMA_PeripheralBurst_Single;
   	DMA_Init(DMA1_Stream2, &DMA_InitStructure);
 
@@ -257,21 +446,21 @@ void UART4_Configuration(uint32_t ulBaudRate)
 	NVIC_EnableIRQ(DMA1_Stream2_IRQn);
 		
 	DMA_DeInit(DMA1_Stream4); 		       
-  /* 2.ÅäÖÃÊ¹ÓÃDMA·¢ËÍÊı¾İ */
-  DMA_InitStructure.DMA_Channel             = DMA_Channel_4;               /* ÅäÖÃDMAÍ¨µÀ */
-  DMA_InitStructure.DMA_PeripheralBaseAddr  = (uint32_t)(&(UART4->DR));   /* Ä¿µÄ */
-  DMA_InitStructure.DMA_Memory0BaseAddr     = (uint32_t)Uart4TxBuf;             /* Ô´ */
-  DMA_InitStructure.DMA_DIR                 = DMA_DIR_MemoryToPeripheral;    /* ·½Ïò */
-  DMA_InitStructure.DMA_BufferSize          = UART4_TX_BUF_MAX;                    /* ³¤¶È */                  
-  DMA_InitStructure.DMA_PeripheralInc       = DMA_PeripheralInc_Disable;    /* ÍâÉèµØÖ·ÊÇ·ñ×ÔÔö */
-  DMA_InitStructure.DMA_MemoryInc           = DMA_MemoryInc_Enable;         /* ÄÚ´æµØÖ·ÊÇ·ñ×ÔÔö */
-  DMA_InitStructure.DMA_PeripheralDataSize  = DMA_MemoryDataSize_Byte;      /* Ä¿µÄÊı¾İ´ø¿í */
-  DMA_InitStructure.DMA_MemoryDataSize      = DMA_MemoryDataSize_Byte;      /* Ô´Êı¾İ¿í¶È */
-  DMA_InitStructure.DMA_Mode                = DMA_Mode_Normal;              /* µ¥´Î´«ÊäÄ£Ê½/Ñ­»·´«ÊäÄ£Ê½ */
-  DMA_InitStructure.DMA_Priority            = DMA_Priority_High;             /* DMAÓÅÏÈ¼¶ */
-  DMA_InitStructure.DMA_FIFOMode            = DMA_FIFOMode_Disable;          /* FIFOÄ£Ê½/Ö±½ÓÄ£Ê½ */
-  DMA_InitStructure.DMA_FIFOThreshold       = DMA_FIFOThreshold_HalfFull; /* FIFO´óĞ¡ */
-  DMA_InitStructure.DMA_MemoryBurst         = DMA_MemoryBurst_Single;       /* µ¥´Î´«Êä */
+  /* 2.é–°å¶‡ç–†æµ£è·¨æ•¤DMAé™æˆ¦â‚¬ä½¹æšŸé¹?*/
+  DMA_InitStructure.DMA_Channel             = DMA_Channel_4;               /* é–°å¶‡ç–†DMAé–«æ°¶äº¾ */
+  DMA_InitStructure.DMA_PeripheralBaseAddr  = (uint32_t)(&(UART4->DR));   /* é©î†¾æ®‘ */
+  DMA_InitStructure.DMA_Memory0BaseAddr     = (uint32_t)Uart4TxBuf;             /* å©§?*/
+  DMA_InitStructure.DMA_DIR                 = DMA_DIR_MemoryToPeripheral;    /* é‚ç‘°æ‚œ */
+  DMA_InitStructure.DMA_BufferSize          = UART4_TX_BUF_MAX;                    /* é—€å®å®³ */                  
+  DMA_InitStructure.DMA_PeripheralInc       = DMA_PeripheralInc_Disable;    /* æ¾¶æ ¬î†•é¦æ¿æ½ƒé„îˆšæƒé‘·î„î–ƒ */
+  DMA_InitStructure.DMA_MemoryInc           = DMA_MemoryInc_Enable;         /* éå‘­ç“¨é¦æ¿æ½ƒé„îˆšæƒé‘·î„î–ƒ */
+  DMA_InitStructure.DMA_PeripheralDataSize  = DMA_MemoryDataSize_Byte;      /* é©î†¾æ®‘éç‰ˆåµç”¯ï¹€î†” */
+  DMA_InitStructure.DMA_MemoryDataSize      = DMA_MemoryDataSize_Byte;      /* å©§æ„­æšŸé¹î†¼î†”æ´?*/
+  DMA_InitStructure.DMA_Mode                = DMA_Mode_Normal;              /* é—æ›Ÿî‚¼æµ¼çŠºç·­å¦¯â€³ç´¡/å¯°î†å¹†æµ¼çŠºç·­å¦¯â€³ç´¡ */
+  DMA_InitStructure.DMA_Priority            = DMA_Priority_High;             /* DMAæµ¼æ¨ºå›ç»¾?*/
+  DMA_InitStructure.DMA_FIFOMode            = DMA_FIFOMode_Disable;          /* FIFOå¦¯â€³ç´¡/é©å­˜å¸´å¦¯â€³ç´¡ */
+  DMA_InitStructure.DMA_FIFOThreshold       = DMA_FIFOThreshold_HalfFull; /* FIFOæ¾¶Ñƒçš¬ */
+  DMA_InitStructure.DMA_MemoryBurst         = DMA_MemoryBurst_Single;       /* é—æ›Ÿî‚¼æµ¼çŠºç·­ */
   DMA_InitStructure.DMA_PeripheralBurst     = DMA_PeripheralBurst_Single;
   DMA_Init(DMA1_Stream4, &DMA_InitStructure);
 
@@ -297,27 +486,27 @@ void UART4_Configuration(uint32_t ulBaudRate)
 void DmaSendDataProc(DMA_Stream_TypeDef *DMA_Streamx,u16 dataLen)
 {
  
-	DMA_Cmd(DMA_Streamx, DISABLE);                      //¹Ø±ÕDMA´«Êä
+	DMA_Cmd(DMA_Streamx, DISABLE);                      //éæŠ½æ£´DMAæµ¼çŠºç·­
 	
 	while (DMA_GetCmdStatus(DMA_Streamx) != DISABLE)	//1234560
 	{
 		;
-	}	//È·±£DMA¿ÉÒÔ±»ÉèÖÃ
+	}	//çº­î†»ç¹šDMAé™îˆ™äº’çšî‚¥î†•ç¼ƒ?
 	
 	SendingFlagUart = USART_DMA_USING;
 
-	DMA_SetCurrDataCounter(DMA_Streamx,dataLen);          //Êı¾İ´«ÊäÁ¿ 
+	DMA_SetCurrDataCounter(DMA_Streamx,dataLen);          //éç‰ˆåµæµ¼çŠºç·­é–²?
  
-	DMA_Cmd(DMA_Streamx, ENABLE);                      //¿ªÆôDMA´«Êä 		
+	DMA_Cmd(DMA_Streamx, ENABLE);                      //å¯®â‚¬éšç–MAæµ¼çŠºç·­ 		
 }
 
-/***************´®¿Ú6·¢ËÍº¯Êı*************************/
+/***************æ¶“æ’å½›6é™æˆ¦â‚¬ä½¸åš±é?************************/
 void Uart4_SendData(void)
 {
 	  if((sendUpperOrder != UsartTxQueueOrder) && (SendingFlagUart == USART_DMA_IDLE)) 
 		{
 			Uart4TxLen = UsartUpperTxBuf[sendUpperOrder].uartQueueLen;
-			memcpy(Uart4TxBuf, &UsartUpperTxBuf[sendUpperOrder], Uart4TxLen);		
+			memcpy(Uart4TxBuf, UsartUpperTxBuf[sendUpperOrder].uartQueueBuf, Uart4TxLen);		
 			DmaSendDataProc(DMA1_Stream4, Uart4TxLen);
 			sendUpperOrder++;
 			if(sendUpperOrder >= UART_UPPER_QUEUE_MAX)
@@ -327,17 +516,20 @@ void Uart4_SendData(void)
 		}		
 }
 
-//·¢ËÍÊı¾İ
+//é™æˆ¦â‚¬ä½¹æšŸé¹?
 void  UartSendData(u8 *sendData,u16 len)
 {		
+	u8 nextOrder = (uint8_t)((UsartTxQueueOrder + 1U) % UART_UPPER_QUEUE_MAX);
+
+	if((len == 0U) || (len > UART_QUEUE_BUF_MAX) || (nextOrder == sendUpperOrder))
+	{
+		return;
+	}
+
 	memcpy(UsartUpperTxBuf[UsartTxQueueOrder].uartQueueBuf,sendData,len);
 	UsartUpperTxBuf[UsartTxQueueOrder].uartQueueLen = len;
 	UsartUpperTxBuf[UsartTxQueueOrder].uartQueueCmdFlag = kUART_QUEUE_FLAG;
-	UsartTxQueueOrder++;
-	if(UsartTxQueueOrder >= UART_UPPER_QUEUE_MAX)
-	{
-		UsartTxQueueOrder = 0;
-	}	
+	UsartTxQueueOrder = nextOrder;
 }
 
 
@@ -346,180 +538,254 @@ u16 DriveUsartGetRecvData( u8 *rxbyte, u16 rxlenmax)
     u16 len = 0;
 
 		len = rxlenmax;
-		memcpy(rxbyte, Uart4RxBuf, len);//¿ÉÄÜ´æÔÚ×ÊÔ´ÀË·Ñ
+		memcpy(rxbyte, Uart4RxBuf, len);//é™îˆå…˜ç€›æ¨ºæ¹ªç’§å‹¬ç°®å¨´î‡å‚
 		Uart4RxNum = 0;
 		DMA_SetCurrDataCounter(DMA1_Stream2, UART4_RX_BUF_MAX);
 			
     return len;
 }
 
-//½ÓÊÕÊı¾İ´¦Àí
-//´Ó½ÓÊÕ¶ÓÁĞÖĞÌáÈ¡ÉÏÎ»»ú·¢ËÍµÄÖ¸Áî£¬½âÎöÖ¸ÁîÀàĞÍ£¨Èç¶ÁÈ¡ / Ğ´ÈëÖ¸Áî£©£¬Éú³É¶ÔÓ¦µÄÏìÓ¦Êı¾İ²¢»Ø·¢¸øÉÏÎ»»ú
+static void HandleUpperFrame(const uint8_t *frame)
+{
+	uint16_t pointer,indicator,j;
+	uint8_t dataLen;
+	uint32_t Crc32;
+
+	MarkUpperFrameAlive();
+
+	switch(frame[3])
+	{
+		case 0x03:
+		{
+			pointer = frame[4];
+			dataLen = frame[5];
+			if((dataLen == 0U) ||
+			   (pointer >= sizeof(usSRegHoldBuf)) ||
+			   (dataLen > (sizeof(usSRegHoldBuf) - pointer)) ||
+			   ((uint16_t)dataLen > (SEN_BUFF_SIZE - 11U)))
+			{
+				return;
+			}
+
+			RegSentBuf[0] = 0xFF;
+			RegSentBuf[1] = 0xAA;
+			RegSentBuf[2] = 0x00;
+			RegSentBuf[3] = 0x03;
+			RegSentBuf[4] = dataLen;
+			indicator = 5;
+			for(j=0;j<dataLen;j++)
+			{
+				RegSentBuf[indicator++] = usSRegHoldBuf[pointer++];
+			}
+			Crc32 = PY_CRC_32_M(RegSentBuf,(uint32_t)(dataLen + 5U));
+			RegSentBuf[dataLen + 5U] = (Crc32>>24)&0xFF;
+			RegSentBuf[dataLen + 6U] = (Crc32>>16)&0xFF;
+			RegSentBuf[dataLen + 7U] = (Crc32>>8)&0xFF;
+			RegSentBuf[dataLen + 8U] = Crc32&0xFF;
+			RegSentBuf[dataLen + 9U] = 0x0D;
+			RegSentBuf[dataLen + 10U] = 0x0A;
+			UartSendData(RegSentBuf,(uint16_t)(dataLen + 11U));
+		}break;
+		case 0x06:
+		{
+			pointer = frame[4];
+			if(pointer >= sizeof(usSRegHoldBuf))
+			{
+				return;
+			}
+
+			usSRegHoldBuf[frame[4]] = frame[5];
+			HandleUpperWriteSideEffects(frame[4], frame[5]);
+
+			RegSentBuf[0] = 0xFF;
+			RegSentBuf[1] = 0xAA;
+			RegSentBuf[2] = 0x00;
+			RegSentBuf[3] = 0x06;
+			RegSentBuf[4] = frame[4];
+			RegSentBuf[5] = frame[5];
+			Crc32 = PY_CRC_32_M(RegSentBuf,6);
+			RegSentBuf[6] = (Crc32>>24)&0xFF;
+			RegSentBuf[7] = (Crc32>>16)&0xFF;
+			RegSentBuf[8] = (Crc32>>8)&0xFF;
+			RegSentBuf[9] = Crc32&0xFF;
+			RegSentBuf[10] = 0x0D;
+			RegSentBuf[11] = 0x0A;
+			UartSendData(RegSentBuf,12);
+		}break;
+		default:
+			break;
+	}
+}
+
+//éºãƒ¦æ•¹éç‰ˆåµæ¾¶å‹­æ‚Š
+//æµ åº¢å¸´é€å •æ§¦é’æ¤¾è…‘é»æ„¬å½‡æ¶“å©ç¶…éˆå“„å½‚é–«ä½ºæ®‘é¸å›¦æŠ¤é”›å²ƒĞ’é‹æ„­å¯šæµ ã‚‡è¢«é¨å¬¶ç´™æ¿¡å‚î‡°é™?/ éæ¬å†é¸å›¦æŠ¤é”›å¤›ç´é¢ç†¸åšç€µç‘°ç°²é¨å‹«æ·æ´æ—€æšŸé¹î†¼è‹Ÿé¥ç‚²å½‚ç¼æ¬ç¬‚æµ£å¶†æº€
 void ComUpperRxDataHandle(void)
 {
-	uint8_t pointer,indicator,j;
-	uint32_t Crc32;
-	
-	if(UsartRxQueueOrder != rxUpperOrder)//½ÓÊÜÒ»°üÊı¾İÖĞ¶Ï±êÖ¾Î»
+	uint16_t rxLen;
+	uint16_t headerOffset;
+
+	if(UsartRxQueueOrder != rxUpperOrder)//éºãƒ¥å½ˆæ¶“â‚¬é–å‘®æšŸé¹î†»è…‘é‚î…Ÿçˆ£è¹‡æ¤¾ç¶…
 	{
-		// 1. ½«¶ÓÁĞÖĞ rxUpperOrder Î»ÖÃµÄÊı¾İ°ü¿½±´µ½½ÓÊÕ´¦Àí»º³åÇø
-		memcpy(ComUpperRxDataBufRcv,UsartUpperRxBuf[rxUpperOrder].uartQueueBuf,UsartUpperRxBuf[rxUpperOrder].uartQueueLen);
-		// 2. Çå¿Õ¶ÓÁĞÖĞ¸ÃÎ»ÖÃµÄ¾ÉÊı¾İ£¨±ÜÃâÖØ¸´´¦Àí£©
-		memset(UsartUpperRxBuf[rxUpperOrder].uartQueueBuf, 0, UsartUpperRxBuf[rxUpperOrder].uartQueueLen);
+		rxLen = UsartUpperRxBuf[rxUpperOrder].uartQueueLen;
+		memcpy(ComUpperRxDataBufRcv,UsartUpperRxBuf[rxUpperOrder].uartQueueBuf,rxLen);
+		memset(UsartUpperRxBuf[rxUpperOrder].uartQueueBuf, 0, rxLen);
 		UsartUpperRxBuf[rxUpperOrder].uartQueueLen = 0;
 		UsartUpperRxBuf[rxUpperOrder].uartQueueCmdFlag = kUART_QUEUE_IDLE;
-		// 3. ¸üĞÂÒÑ´¦ÀíÖ¸Õë£¨Ñ­»·¶ÓÁĞ£©
 		rxUpperOrder++;
 		if(rxUpperOrder >= UART_UPPER_QUEUE_MAX)
 		{
 			rxUpperOrder = 0;
-		}		
-		switch(ComUpperRxDataBufRcv[3])
+		}
+
+		if((rxLen == 0U) || (rxLen > UART_QUEUE_BUF_MAX))
 		{
-			//ÉÏÎ»»ú·¢ËÍ 0x03 Ö¸ÁîÊ±£¬Ï£Íû¶ÁÈ¡Éè±¸ÖĞÄ³¶Î¼Ä´æÆ÷µÄÊı¾İ£¬
-			//Ä¿Ç°²éÑ¯Ã»ÎÊÌâ
-			case 0x03:
+			return;
+		}
+
+		if((gUpperRxStreamLen + rxLen) > sizeof(gUpperRxStreamBuf))
+		{
+			gUpperRxStreamLen = 0U;
+		}
+
+		memcpy(&gUpperRxStreamBuf[gUpperRxStreamLen], ComUpperRxDataBufRcv, rxLen);
+		gUpperRxStreamLen = (uint16_t)(gUpperRxStreamLen + rxLen);
+
+		while(gUpperRxStreamLen >= 3U)
+		{
+			for(headerOffset = 0U; (headerOffset + 2U) < gUpperRxStreamLen; headerOffset++)
 			{
-				RegSentBuf[0] = 0xFF;
-				RegSentBuf[1] = 0xAA;
-				RegSentBuf[2] = 0x00;
-				RegSentBuf[3] = 0x03;
-				RegSentBuf[4] = ComUpperRxDataBufRcv[5];//¶ÁÈ¡µÄÊı¾İ³¤¶È
-				pointer = ComUpperRxDataBufRcv[4];
-				indicator = 5;
-				for(j=0;j<ComUpperRxDataBufRcv[5];j++)
+				if((gUpperRxStreamBuf[headerOffset] == UART4_FRAME_HEADER0) &&
+				   (gUpperRxStreamBuf[headerOffset + 1U] == UART4_FRAME_HEADER1) &&
+				   (gUpperRxStreamBuf[headerOffset + 2U] == UART4_FRAME_HEADER2))
 				{
-					RegSentBuf[indicator++] = usSRegHoldBuf[pointer++];
+					break;
 				}
-				Crc32 = PY_CRC_32_M(RegSentBuf,(ComUpperRxDataBufRcv[5]+5));
-				RegSentBuf[ComUpperRxDataBufRcv[5]+5] = (Crc32>>24)&0xFF;
-				RegSentBuf[ComUpperRxDataBufRcv[5]+6] = (Crc32>>16)&0xFF;
-				RegSentBuf[ComUpperRxDataBufRcv[5]+7] = (Crc32>>8)&0xFF;
-				RegSentBuf[ComUpperRxDataBufRcv[5]+8] = Crc32&0xFF;
-				RegSentBuf[ComUpperRxDataBufRcv[5]+9] = 0x0D;
-				RegSentBuf[ComUpperRxDataBufRcv[5]+10] = 0x0A;	
-				UartSendData(RegSentBuf,(ComUpperRxDataBufRcv[5]+11));
-			}break;
-			case 0x06:
+			}
+
+			if((headerOffset + 2U) >= gUpperRxStreamLen)
 			{
-				usSRegHoldBuf[ComUpperRxDataBufRcv[4]]=ComUpperRxDataBufRcv[5];
-				RegSentBuf[0] = 0xFF;
-				RegSentBuf[1] = 0xAA;
-				RegSentBuf[2] = 0x00;
-				RegSentBuf[3] = 0x06;
-				RegSentBuf[4] = ComUpperRxDataBufRcv[4];
-				RegSentBuf[5] = ComUpperRxDataBufRcv[5];
-				Crc32 = PY_CRC_32_M(RegSentBuf,6);
-				RegSentBuf[6] = (Crc32>>24)&0xFF;
-				RegSentBuf[7] = (Crc32>>16)&0xFF;
-				RegSentBuf[8] = (Crc32>>8)&0xFF;
-				RegSentBuf[9] = Crc32&0xFF;
-				RegSentBuf[10] = 0x0D;
-				RegSentBuf[11] = 0x0A;
-				UartSendData(RegSentBuf,12);
-			}break;	
-			default: break;
+				if(gUpperRxStreamLen > 2U)
+				{
+					memmove(gUpperRxStreamBuf, &gUpperRxStreamBuf[gUpperRxStreamLen - 2U], 2U);
+					gUpperRxStreamLen = 2U;
+				}
+				break;
+			}
+
+			if(headerOffset != 0U)
+			{
+				memmove(gUpperRxStreamBuf, &gUpperRxStreamBuf[headerOffset], gUpperRxStreamLen - headerOffset);
+				gUpperRxStreamLen = (uint16_t)(gUpperRxStreamLen - headerOffset);
+			}
+
+			if(gUpperRxStreamLen < UART4_FRAME_FIXED_LEN)
+			{
+				break;
+			}
+
+			if(UpperFrameValid(gUpperRxStreamBuf, UART4_FRAME_FIXED_LEN) != FALSE)
+			{
+				HandleUpperFrame(gUpperRxStreamBuf);
+				memmove(gUpperRxStreamBuf,
+				        &gUpperRxStreamBuf[UART4_FRAME_FIXED_LEN],
+				        gUpperRxStreamLen - UART4_FRAME_FIXED_LEN);
+				gUpperRxStreamLen = (uint16_t)(gUpperRxStreamLen - UART4_FRAME_FIXED_LEN);
+			}
+			else
+			{
+				memmove(gUpperRxStreamBuf, &gUpperRxStreamBuf[1], gUpperRxStreamLen - 1U);
+				gUpperRxStreamLen--;
+			}
 		}
 	}
 }
 
- //´®¿Ú6½ÓÊÕÍê³ÉÖĞ¶Ï(Ò»°ã²»»á½øÈë´ËÖĞ¶Ï£¬³ı·ÇDMA»º´æÇøÂú£¬½ÓÊÕµ½µÄÊı¾İÔÚ´®¿Ú¿ÕÏĞÖĞ¶ÏÀïÃæ´¦Àí)
+ //æ¶“æ’å½›6éºãƒ¦æ•¹ç€¹å±¾åšæ¶“î…ŸæŸ‡(æ¶“â‚¬é‘¸îƒ¿ç¬‰æµ¼æ°³ç¹˜éãƒ¦î„æ¶“î…ŸæŸ‡é”›å²„æ«é—ˆæ¿ªMAç¼‚æ’³ç“¨é–çƒ˜å¼§é”›å±¾å¸´é€è·ºåŸŒé¨å‹¬æšŸé¹î†¼æ¹ªæ¶“æ’å½›ç»Œæ´ªæ£½æ¶“î…ŸæŸ‡é–²å²„æ½°æ¾¶å‹­æ‚Š)
 
 
-/***************               ¸úÍÓÂİÒÇÍ¨ĞÅ²¿·Ö               ***************/
+/***************               ç’ºç†¼æª§é“»è½°åé–«æ°«ä¿Šé–®ã„¥å               ***************/
 /* ------------------------------- Defines ---------------------------------*/
-/*³õÊ¼»¯´®¿Ú*/
+/* USART6 configuration */
 void USART6_Configuration(uint32_t ulBaudRate)
 {
     GPIO_InitTypeDef GPIO_InitStructure;
-	USART_InitTypeDef USART_InitStructure;
-	USART_ClockInitTypeDef USART_ClockInitStruct;
-	NVIC_InitTypeDef NVIC_InitStructure;
-
-    RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOC,ENABLE);
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_USART6,ENABLE);
-	
-	/*È·±£ USART6 ´Ó³õÊ¼×´Ì¬¿ªÊ¼ÅäÖÃ£¬±ÜÃâ²ĞÁôµÄ¾ÉÅäÖÃÓ°ÏìĞÂ²ÎÊı*/
+    USART_InitTypeDef USART_InitStructure;
+    USART_ClockInitTypeDef USART_ClockInitStruct;
+    NVIC_InitTypeDef NVIC_InitStructure;
+    RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOC, ENABLE);
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_USART6, ENABLE);
+    /* FIX: reset USART6 before reconfiguration to avoid stale state. */
     USART_DeInit(USART6);
-    USART_StructInit(&USART_InitStructure);//ÔØÈëÄ¬ÈÏUSART²ÎÊı
-	USART_ClockStructInit(&USART_ClockInitStruct);//ÔØÈëÄ¬ÈÏUSART²ÎÊı 
-	
-    /*USART6 µÄÊÕ·¢Òı½ÅĞèÅäÖÃÎª ¡°¸´ÓÃ¹¦ÄÜ¡±£¨ÓÉ USART6 ÍâÉè¿ØÖÆ£¬¶ø·ÇÆÕÍ¨ GPIO£©*/
-    GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF;    //¸´ÓÃ
-	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-	GPIO_InitStructure.GPIO_OType = GPIO_OType_PP; //ÍÆÍìÊä³ö
-	GPIO_InitStructure.GPIO_PuPd = GPIO_PuPd_UP;
-	
-	// ÅäÖÃ PC6 Îª USART6_TX Òı½Å
-    GPIO_InitStructure.GPIO_Pin = GPIO_Pin_6;        
-	GPIO_Init(GPIOC, &GPIO_InitStructure);                                                                                                                 
-	GPIO_PinAFConfig(GPIOC,GPIO_PinSource6,GPIO_AF_USART6);
-	
-    // ÅäÖÃ PC7 Îª USART6_RX Òı½Å
-    GPIO_InitStructure.GPIO_Pin = GPIO_Pin_7;        
-	GPIO_Init(GPIOC, &GPIO_InitStructure);                                                                                                                 
-	GPIO_PinAFConfig(GPIOC,GPIO_PinSource7,GPIO_AF_USART6);
-    
-    USART_ClockInit(USART6,&USART_ClockInitStruct);
-
-    USART_InitStructure.USART_BaudRate = ulBaudRate;//ÉèÖÃ²¨ÌØÂÊ
-    USART_InitStructure.USART_WordLength = USART_WordLength_8b;     //Éè¶¨´«ÊäÊı¾İÎ»Êı
-    USART_InitStructure.USART_StopBits = USART_StopBits_1;    	    //Éè¶¨Í£Ö¹Î»¸öÊı
-    USART_InitStructure.USART_Parity = USART_Parity_No ;      	    //²»ÓÃĞ£ÑéÎ»
+    USART_StructInit(&USART_InitStructure);
+    USART_ClockStructInit(&USART_ClockInitStruct);
+    GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF;
+    GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
+    GPIO_InitStructure.GPIO_OType = GPIO_OType_PP;
+    GPIO_InitStructure.GPIO_PuPd = GPIO_PuPd_UP;
+    GPIO_InitStructure.GPIO_Pin = GPIO_Pin_6;
+    GPIO_Init(GPIOC, &GPIO_InitStructure);
+    GPIO_PinAFConfig(GPIOC, GPIO_PinSource6, GPIO_AF_USART6);
+    GPIO_InitStructure.GPIO_Pin = GPIO_Pin_7;
+    GPIO_Init(GPIOC, &GPIO_InitStructure);
+    GPIO_PinAFConfig(GPIOC, GPIO_PinSource7, GPIO_AF_USART6);
+    USART_ClockInit(USART6, &USART_ClockInitStruct);
+    USART_InitStructure.USART_BaudRate = ulBaudRate;
+    USART_InitStructure.USART_WordLength = USART_WordLength_8b;
+    USART_InitStructure.USART_StopBits = USART_StopBits_1;
+    USART_InitStructure.USART_Parity = USART_Parity_No;
     USART_InitStructure.USART_HardwareFlowControl = USART_HardwareFlowControl_None;
-	USART_InitStructure.USART_Mode = USART_Mode_Rx | USART_Mode_Tx;
-	USART_Init(USART6,&USART_InitStructure);
-
+    USART_InitStructure.USART_Mode = USART_Mode_Rx | USART_Mode_Tx;
+    USART_Init(USART6, &USART_InitStructure);
     NVIC_InitStructure.NVIC_IRQChannel = USART6_IRQn;
-    NVIC_InitStructure.NVIC_IRQChannelPreemptionPriority = 0;
+    NVIC_InitStructure.NVIC_IRQChannelPreemptionPriority = 1;
     NVIC_InitStructure.NVIC_IRQChannelSubPriority = 1;
     NVIC_InitStructure.NVIC_IRQChannelCmd = ENABLE;
     NVIC_Init(&NVIC_InitStructure);
-
     USART_ITConfig(USART6, USART_IT_IDLE, ENABLE);
-	USART_ClearITPendingBit(USART6, USART_IT_TC);//Çå³ıÖĞ¶ÏTCÎ»
-	
-	MYDMA_Config(DMA2_Stream1,DMA_Channel_5,(u32)&USART6->DR,(u32)Usart6RxBuf,USART6_RX_BUF_MAX);
-	USART_DMACmd(USART6,USART_DMAReq_Rx,ENABLE);   //Ê¹ÄÜ´®¿Ú6 DMA½ÓÊÕ
-	USART_Cmd(USART6, ENABLE);
-	MYDMA_Enable(DMA2_Stream1,USART6_RX_BUF_MAX);
-    
+    (void)USART6->SR;
+    (void)USART6->DR;
+    MYDMA_Config(DMA2_Stream1, DMA_Channel_5, (u32)&USART6->DR, (u32)Usart6RxBuf, USART6_RX_BUF_MAX);
+    USART_DMACmd(USART6, USART_DMAReq_Rx, ENABLE);
+    USART_Cmd(USART6, ENABLE);
+    MYDMA_Enable(DMA2_Stream1, USART6_RX_BUF_MAX);
+    gUart6Enabled = 1U;
+    gUart6Online = 0U;
+    gLastUart6FrameTick = gPeriodicTaskTicks50ms;
 }
-
-//Ê¹ÓÃUSART3½øĞĞ 485Êı¾İ·¢ËÍ
-//send_buff£¬·¢ËÍµÄÊı¾İ£»length Êı¾İ³¤¶È
+// USART3 RS485 send
+// send_buff: data buffer, length: byte count
 void RS485_Motor_Send(unsigned char *send_buff,unsigned int length)
 {
-	unsigned int i = 0;	
-	delay(1050);		//ÉÔ×÷ÑÓÊ±£¬×¢ÒâÑÓÊ±µÄ³¤¶Ì¸ù¾İ²¨ÌØÂÊÀ´¶¨£¬²¨ÌØÂÊÔ½Ğ¡£¬ÑÓÊ±Ó¦¸ÃÔ½³¤
-	USART_ClearFlag(USART3,USART_FLAG_TC);//Çå³ı·¢ËÍÍê³ÉµÄ±êÖ¾£¬ÎªĞÂµÄ·¢ËÍ×ö×¼±¸
-	for(i = 0;i < length;i ++)
-	{		
-		USART_SendData(USART3, send_buff[i]);
-		/*USART_FLAG_TC£ºÊÇ USART ÍâÉèµÄÒ»¸ö×´Ì¬±êÖ¾Î»£¨Transmission Complete£¬·¢ËÍÍê³É±êÖ¾£©¡£
-		µ±´®¿Ú³É¹¦·¢ËÍÍêÒ»¸ö×Ö½ÚµÄÊı¾İºó£¬Ó²¼ş»á×Ô¶¯½«¸Ã±êÖ¾Î»ÖÃÎªSET£¨1£©£»
-		Î´·¢ËÍÍê³ÉÊ±£¬¸Ã±êÖ¾Î»ÎªRESET£¨0£©¡£*/
-		while (USART_GetFlagStatus(USART3, USART_FLAG_TC) == RESET);
-	}
-	delay(1050);
-	RS485_RX_EN;//½ÓÊÕÊ¹ÄÜ
+    unsigned int i = 0;
+    if(length == 0U)
+    {
+        return;
+    }
+    RS485_ResetChannel();
+    gLastRs485WriteTick = gPeriodicTaskTicks50ms;
+    delay(1050);
+    USART_ClearFlag(USART3, USART_FLAG_TC);
+    for(i = 0; i < length; i++)
+    {
+        USART_SendData(USART3, send_buff[i]);
+        while(USART_GetFlagStatus(USART3, USART_FLAG_TC) == RESET);
+    }
+    delay(1050);
+    RS485_RX_EN;
 }
-//modbusÖ÷»ú¶ÁÈ¡±£³Ö¼Ä´æÆ÷ÇëÇó
-//¹¦ÄÜÊÇ¹¹½¨·ûºÏ Modbus RTU Ğ­ÒéµÄ ¡°¶ÁÈ¡±£³Ö¼Ä´æÆ÷¡± Êı¾İÖ¡£¬²¢Í¨¹ı RS485 ·¢ËÍ¸ø´Ó»ú£¬Í¬Ê±·µ»ØÇëÇóµÄ´íÎó×´Ì¬¡£
-//ucSndAddr:´Ó»úµØÖ·;usRegAddr£ºÄ¿±ê¼Ä´æÆ÷µØÖ·;usNRegs£º¶ÁÈ¡ÊıÁ¿
 eMBMasterReqErrCode ReqReadHoldingRegister( UCHAR ucSndAddr, USHORT usRegAddr, USHORT usNRegs )
 {
-		UCHAR ModbusDataLong;//´æ´¢·¢ËÍÖ¡µÄÊı¾İ³¤¶È
-		USHORT  ucMBFrameCRC;//´æ´¢·¢ËÍÖ¡µÄĞ£ÑéÂë
+		UCHAR ModbusDataLong;//ç€›æ¨ºåé™æˆ¦â‚¬ä½¸æŠšé¨å‹¬æšŸé¹î‡€æš±æ´?
+		USHORT  ucMBFrameCRC;//ç€›æ¨ºåé™æˆ¦â‚¬ä½¸æŠšé¨å‹¬ç‰æ¥ å²€çˆœ
     eMBMasterReqErrCode    eErrStatus = MB_MRE_NO_ERR;
-	//´Ó»úµØÖ·³¬³ö´Ó¼°ÊıÁ¿ÏŞÖÆ£¬·µ»ØMB_MRE_ILL_ARG£¬·Ç·¨Ö¸Áî
+	//æµ åº¢æº€é¦æ¿æ½ƒç“’å‘­åš­æµ åº¡å¼·éä¼´å™ºé—„æ„¬åŸ—é”›å²ƒç¹‘é¥æ¿µB_MRE_ILL_ARGé”›å²„æ½ªå¨‰æ›Ÿå¯šæµ ?
 	//
     if ( ucSndAddr > MB_MASTER_TOTAL_SLAVE_NUM ) eErrStatus = MB_MRE_ILL_ARG;
     else
     {
-    		//Ö¡×Ü³¤¶È¹Ì¶¨Îª 8 ×Ö½Ú£¨Modbus 0x03 ¹¦ÄÜÂëµÄÇëÇóÖ¡³¤¶ÈÊÇ¹Ì¶¨µÄ£©
+    		//ç”¯Ñ„â‚¬å©šæš±æ´ï¹€æµç€¹æ°«è´Ÿ 8 ç€›æ¥„å¦­é”›åœ¡odbus 0x03 é”ç†»å…˜é®ä½ºæ®‘ç’‡é”‹çœ°ç”¯Ñ‡æš±æ´ï¸½æ§¸é¥å“„ç•¾é¨å‹¶ç´š
 			ucMBFrame[MB_PDU_ADDR_OFF]                = ucSndAddr;
-			ucMBFrame[MB_PDU_FUNC_OFF]                = MB_FUNC_READ_HOLDING_REGISTER;//03Ö÷»ú¶Á´Ó»ú¹¦ÄÜÂë
+			ucMBFrame[MB_PDU_FUNC_OFF]                = MB_FUNC_READ_HOLDING_REGISTER;//03æ¶“ç»˜æº€ç’‡è®³ç² éˆå“„å§›é‘³ç•Œçˆœ
 			ucMBFrame[MB_PDU_REQ_READ_ADDR_OFF]       = usRegAddr >> 8;
 			ucMBFrame[MB_PDU_REQ_READ_ADDR_OFF + 1]   = usRegAddr;
 			ucMBFrame[MB_PDU_REQ_READ_REGCNT_OFF]     = usNRegs >> 8;
@@ -536,114 +802,207 @@ eMBMasterReqErrCode ReqReadHoldingRegister( UCHAR ucSndAddr, USHORT usRegAddr, U
 
 void rs485_receive_data(void)
 {
-		if(RS485_buff[1] == MB_FUNC_READ_HOLDING_REGISTER)//Èç¹ûÊÇÖ÷»ú¶ÁÈ¡´Ó»ú¹¦ÄÜÂë03
-		{
-			//GetDriverRTInfoÕâ¸öº¯ÊıÖĞÒÑ¾­½«SentStateµÄÖµ¸Ä±ä
-			switch(SentState)
-			{
-				case 0x01://²éÑ¯ÊµÊ±PWM
-				{
-					usSRegHoldBuf[BEDHydraulicRPM] = RS485_buff[3];
-					usSRegHoldBuf[BEDHydraulicRPM+1] = RS485_buff[4];
-					RecState = 1;
-				}break;
-				case 0x02://²éÑ¯ÊµÊ±µçÁ÷
-				{
-					usSRegHoldBuf[BEDYeYCurrent] = RS485_buff[3];
-					usSRegHoldBuf[BEDYeYCurrent+1] = RS485_buff[4];
-					RecState = 2;
-				}break;	
-				case 0x03://²éÑ¯ÊµÊ±ËÙ¶È
-				{
-					usSRegHoldBuf[BEDFZZCurSPD] = RS485_buff[3];
-					usSRegHoldBuf[BEDFZZCurSPD+1] = RS485_buff[4];
-					RecState = 3;
-				}break;	
-				case 0x04:   //²éÑ¯ÊµÊ±µçÁ÷           
-				{
-					usSRegHoldBuf[BEDFZZCurrent] = RS485_buff[3];
-					usSRegHoldBuf[BEDFZZCurrent+1] = RS485_buff[4];
-					RecState = 4;
-				}break;
-				case 0x05:     //²éÑ¯´íÎó±¨¾¯ĞÅÏ¢   
-				{
-					usSRegHoldBuf[BEDFZZErrAlarm] = RS485_buff[3];
-					usSRegHoldBuf[BEDFZZErrAlarm+1] = RS485_buff[4];
-					RecState = 5;								
-				}break;
-				case 0x06:		//²éÑ¯ÊµÊ±ËÙ¶È
-				{
-					usSRegHoldBuf[BEDZZZCurSPD] = RS485_buff[3];
-					usSRegHoldBuf[BEDZZZCurSPD+1] = RS485_buff[4];
-					RecState = 6;	
-				}break;
-				case 0x07:		//²éÑ¯°´¼ü×´Ì¬
-				{
-					usSRegHoldBuf[ArmDragKEYSTATE] = RS485_buff[3];
-					usSRegHoldBuf[ArmDragKEYSTATE+1] = RS485_buff[4];
-					RecState = 7;	
-				}break;
-				default: break;
-			}
-		}
-		else if(RS485_buff[1] == MB_FUNC_WRITE_REGISTER)//Èç¹ûÊÇÖ÷»úĞ´Èë´Ó»ú¹¦ÄÜÂë06
-		{
-			switch(SentState)
-			{
-				case 0x08:
-				{
-					usSRegHoldBuf[RecYeYSetSPD] = RS485_buff[4];
-					usSRegHoldBuf[RecYeYSetSPD+1] = RS485_buff[5];
-					RecState = 0x08;
-				}break;
-				case 0x09:
-				{
-					usSRegHoldBuf[RecZzzSetSPD] = RS485_buff[4];
-					usSRegHoldBuf[RecZzzSetSPD+1] = RS485_buff[5];
-					RecState = 0x09;
-				}break;	
-				case 0x0A:
-				{
-					usSRegHoldBuf[RecFzzSetSPD] = RS485_buff[4];
-					usSRegHoldBuf[RecFzzSetSPD+1] = RS485_buff[5];
-					RecState = 0x0A;
-				}break;	
-				case 0x0B:             
-				{
-					usSRegHoldBuf[RecPedSetSPD] = RS485_buff[4];
-					usSRegHoldBuf[RecPedSetSPD+1] = RS485_buff[5];
-					RecState = 0x0B;
-				}break;
-				case 0x0C:        
-				{
-					usSRegHoldBuf[RecHreSetSPD] = RS485_buff[4];
-					usSRegHoldBuf[RecHreSetSPD+1] = RS485_buff[5];
-					RecState = 0x0C;								
-				}break;
-				default: break;
-			}
-			CMSentState = 0;				
-		}
-		else ABNormal = RS485_buff[2];
-		RS485_rec_counter = 0;
-		RS485_TX_EN;		//485·¢ËÍÊ¹ÄÜ 	
-		ToggleLED(LED2);
+    uint8_t frameLen;
+    if(RS485_rec_counter == 0U)
+    {
+        return;
+    }
+    frameLen = GetRs485ExpectedFrameLen(RS485_buff, RS485_rec_counter);
+    if(frameLen == 0U)
+    {
+        if(RS485_rec_counter >= 2U)
+        {
+            ClearRs485Frame();
+        }
+        return;
+    }
+    if(RS485_rec_counter < frameLen)
+    {
+        return;
+    }
+    if(Rs485FrameCrcOk(RS485_buff, frameLen) == FALSE)
+    {
+        ABNormal = 0x02;
+        if(gPendingRs485ReadState != 0U)
+        {
+            UpdateDownstreamLinkState(gPendingRs485ReadState, FALSE);
+            gPendingRs485ReadState = 0U;
+        }
+        ClearRs485Frame();
+        RS485_TX_EN;
+        return;
+    }
+    if((RS485_buff[1] & MB_EXCEPTION_MASK) != 0U)
+    {
+        ABNormal = RS485_buff[2];
+        CMSentState = 0U;
+        if(gPendingRs485ReadState != 0U)
+        {
+            UpdateDownstreamLinkState(gPendingRs485ReadState, FALSE);
+            gPendingRs485ReadState = 0U;
+        }
+        ClearRs485Frame();
+        RS485_TX_EN;
+        ToggleLED(LED2);
+        return;
+    }
+    ABNormal = 0U;
+    gRs485WriteTimeout = 0U;
+    if(RS485_buff[1] == MB_FUNC_READ_HOLDING_REGISTER)
+    {
+        if((frameLen != MB_READ_RESP_LEN) || (RS485_buff[2] != 0x02))
+        {
+            if(gPendingRs485ReadState != 0U)
+            {
+                UpdateDownstreamLinkState(gPendingRs485ReadState, FALSE);
+                gPendingRs485ReadState = 0U;
+            }
+            ClearRs485Frame();
+            RS485_TX_EN;
+            return;
+        }
+        if(gPendingRs485ReadState != 0U)
+        {
+            UpdateDownstreamLinkState(gPendingRs485ReadState, TRUE);
+            gPendingRs485ReadState = 0U;
+        }
+        switch(SentState)
+        {
+            case 0x01:
+            {
+                usSRegHoldBuf[BEDHydraulicRPM] = RS485_buff[3];
+                usSRegHoldBuf[BEDHydraulicRPM + 1] = RS485_buff[4];
+                RecState = 1;
+            }break;
+            case 0x02:
+            {
+                usSRegHoldBuf[BEDYeYCurrent] = RS485_buff[3];
+                usSRegHoldBuf[BEDYeYCurrent + 1] = RS485_buff[4];
+                RecState = 2;
+            }break;
+            case 0x03:
+            {
+                usSRegHoldBuf[BEDFZZCurSPD] = RS485_buff[3];
+                usSRegHoldBuf[BEDFZZCurSPD + 1] = RS485_buff[4];
+                RecState = 3;
+            }break;
+            case 0x04:
+            {
+                usSRegHoldBuf[BEDFZZCurrent] = RS485_buff[3];
+                usSRegHoldBuf[BEDFZZCurrent + 1] = RS485_buff[4];
+                RecState = 4;
+            }break;
+            case 0x05:
+            {
+                usSRegHoldBuf[BEDFZZErrAlarm] = RS485_buff[3];
+                usSRegHoldBuf[BEDFZZErrAlarm + 1] = RS485_buff[4];
+                RecState = 5;
+            }break;
+            case 0x06:
+            {
+                usSRegHoldBuf[BEDZZZCurSPD] = RS485_buff[3];
+                usSRegHoldBuf[BEDZZZCurSPD + 1] = RS485_buff[4];
+                RecState = 6;
+            }break;
+            case 0x07:
+            {
+                if((RS485_buff[3] != 0U) || (RS485_buff[4] != 0U))
+                {
+                    usSRegHoldBuf[ArmDragKEYSTATE] = 0x00;
+                    usSRegHoldBuf[ArmDragKEYSTATE + 1] = 0xFF;
+                }
+                else
+                {
+                    usSRegHoldBuf[ArmDragKEYSTATE] = 0x00;
+                    usSRegHoldBuf[ArmDragKEYSTATE + 1] = 0x00;
+                }
+                RecState = 7;
+            }break;
+            case 0x0D:
+            {
+                usSRegHoldBuf[BEDZZZCurrent] = RS485_buff[3];
+                usSRegHoldBuf[BEDZZZCurrent + 1] = RS485_buff[4];
+                RecState = 0x0D;
+            }break;
+            default:
+                break;
+        }
+    }
+    else if(RS485_buff[1] == MB_FUNC_WRITE_REGISTER)
+    {
+        if(frameLen != MB_WRITE_RESP_LEN)
+        {
+            ClearRs485Frame();
+            RS485_TX_EN;
+            return;
+        }
+        switch(SentState)
+        {
+            case 0x08:
+            {
+                usSRegHoldBuf[RecYeYSetSPD] = RS485_buff[4];
+                usSRegHoldBuf[RecYeYSetSPD + 1] = RS485_buff[5];
+                RecState = 0x08;
+            }break;
+            case 0x09:
+            {
+                usSRegHoldBuf[RecZzzSetSPD] = RS485_buff[4];
+                usSRegHoldBuf[RecZzzSetSPD + 1] = RS485_buff[5];
+                RecState = 0x09;
+            }break;
+            case 0x0A:
+            {
+                usSRegHoldBuf[RecFzzSetSPD] = RS485_buff[4];
+                usSRegHoldBuf[RecFzzSetSPD + 1] = RS485_buff[5];
+                RecState = 0x0A;
+            }break;
+            case 0x0B:
+            {
+                usSRegHoldBuf[RecPedSetSPD] = RS485_buff[4];
+                usSRegHoldBuf[RecPedSetSPD + 1] = RS485_buff[5];
+                RecState = 0x0B;
+            }break;
+            case 0x0C:
+            {
+                usSRegHoldBuf[RecHreSetSPD] = RS485_buff[4];
+                usSRegHoldBuf[RecHreSetSPD + 1] = RS485_buff[5];
+                RecState = 0x0C;
+            }break;
+            default:
+                break;
+        }
+        CMSentState = 0U;
+    }
+    else
+    {
+        ABNormal = RS485_buff[2];
+    }
+    ClearRs485Frame();
+    RS485_TX_EN;
+    ToggleLED(LED2);
 }
-
-//´®¿Ú½ÓÊÕÖĞ¶Ï
 void USART3_IRQHandler(void)  
 {
 	USART_ClearFlag(USART3,USART_FLAG_TC);
-	if(USART_GetITStatus(USART3, USART_IT_RXNE) != RESET)//½ÓÊÕµ½ÁËÊı¾İ
+	if((USART3->SR & (USART_SR_ORE | USART_SR_NE | USART_SR_FE | USART_SR_PE)) != 0U)
+	{
+		(void)USART3->SR;
+		(void)USART3->DR;
+	}
+	if(USART_GetITStatus(USART3, USART_IT_RXNE) != RESET)//éºãƒ¦æ•¹é’é¢ç°¡éç‰ˆåµ
 	{	
 			USART_ClearITPendingBit(USART3, USART_IT_RXNE);						
-		if (RS485_rec_counter < RS485_REC_BUFF_SIZE)         /* »º³åÇøÎ´Âú */
+		if (RS485_rec_counter < RS485_REC_BUFF_SIZE)         /* ç¼‚æ’³å•¿é–çƒ˜æ¹­å©Š?*/
       	{
-        	 RS485_buff[RS485_rec_counter] = USART_ReceiveData(USART3);
-			 if(((RS485_rec_counter == 0)&&((RS485_buff[RS485_rec_counter]>0x05)||(RS485_buff[RS485_rec_counter]<0x01)))) return;
-			else RS485_rec_counter++;              /* ½ÓÊÕÊı¾İÔö¼Ó1 */                               
+         	 RS485_buff[RS485_rec_counter] = USART_ReceiveData(USART3);
+			 if(((RS485_rec_counter == 0)&&((RS485_buff[RS485_rec_counter]>0x05)||(RS485_buff[RS485_rec_counter]<0x01))))
+			 {
+			 	ClearRs485Frame();
+			 	return;
+			 }
+			else RS485_rec_counter++;              /* éºãƒ¦æ•¹éç‰ˆåµæ¾§ç‚²å§1 */                               
       	}
-		else RS485_rec_counter = 0;
+		else ClearRs485Frame();
 	}
 	if(USART_GetITStatus(USART3, USART_IT_TC) == SET)
 	{
@@ -667,94 +1026,113 @@ uint32_t PY_CRC_32_M(uint8_t *di, uint32_t len)
 	return data_t ^ 0xFFFFFFFF;
 }
 
- //´®¿Ú4½ÓÊÕÍê³ÉÖĞ¶Ï
+ //æ¶“æ’å½›4éºãƒ¦æ•¹ç€¹å±¾åšæ¶“î…ŸæŸ‡
 void DMA1_Stream2_IRQHandler(void)
 {
-	//Çå³ı±êÖ¾
-	if(DMA_GetFlagStatus(DMA1_Stream2,DMA_FLAG_TCIF2)!=RESET)//µÈ´ıDMA2_Steam2´«ÊäÍê³É
-	{ 
-		DMA_ClearITPendingBit(DMA1_Stream2, DMA_IT_TCIF2);
-		RS_485_TX_EN();		//485·¢ËÍÊ¹ÄÜ
-		DMA_Cmd(DMA1_Stream2, DISABLE); //¹Ø±ÕDMA,·ÀÖ¹´¦ÀíÆÚ¼äÓĞÊı¾İ
-		Uart4RxNum = UART4_RX_BUF_MAX - DMA_GetCurrDataCounter(DMA1_Stream2);
-	
-		UsartUpperRxBuf[UsartRxQueueOrder].uartQueueLen = Uart4RxNum;
-		DriveUsartGetRecvData(UsartUpperRxBuf[UsartRxQueueOrder].uartQueueBuf,Uart4RxNum);
-		UsartUpperRxBuf[UsartRxQueueOrder].uartQueueCmdFlag = kUART_QUEUE_FLAG;		
-		UsartRxQueueOrder++;
-		if(UsartRxQueueOrder >= UART_UPPER_QUEUE_MAX)
-		{
-				UsartRxQueueOrder = 0;
-		}
-		ComUpperRxDataHandle();		
-		DMA_ClearFlag(DMA1_Stream2,DMA_FLAG_TCIF2 | DMA_FLAG_FEIF2 | DMA_FLAG_DMEIF2 | DMA_FLAG_TEIF2 | DMA_FLAG_HTIF2);//Çå³ıDMA1_Steam0´«ÊäÍê³É±êÖ¾
-		DMA_Cmd(DMA1_Stream2, ENABLE);     //´ò¿ªDMA,		
-		Uart4_SendData();	
-	}
+    if(DMA_GetFlagStatus(DMA1_Stream2, DMA_FLAG_TCIF2) != RESET)
+    {
+        u8 nextOrder;
+        DMA_ClearITPendingBit(DMA1_Stream2, DMA_IT_TCIF2);
+        RS_485_TX_EN();
+        DMA_Cmd(DMA1_Stream2, DISABLE);
+        Uart4RxNum = UART4_RX_BUF_MAX - DMA_GetCurrDataCounter(DMA1_Stream2);
+        if((Uart4RxNum == 0U) || (Uart4RxNum > UART_QUEUE_BUF_MAX))
+        {
+            DMA_ClearFlag(DMA1_Stream2, DMA_FLAG_TCIF2 | DMA_FLAG_FEIF2 | DMA_FLAG_DMEIF2 | DMA_FLAG_TEIF2 | DMA_FLAG_HTIF2);
+            DMA_Cmd(DMA1_Stream2, ENABLE);
+            return;
+        }
+        nextOrder = (uint8_t)((UsartRxQueueOrder + 1U) % UART_UPPER_QUEUE_MAX);
+        if(nextOrder == rxUpperOrder)
+        {
+            rxUpperOrder = (uint8_t)((rxUpperOrder + 1U) % UART_UPPER_QUEUE_MAX);
+        }
+        UsartUpperRxBuf[UsartRxQueueOrder].uartQueueLen = Uart4RxNum;
+        DriveUsartGetRecvData(UsartUpperRxBuf[UsartRxQueueOrder].uartQueueBuf, Uart4RxNum);
+        UsartUpperRxBuf[UsartRxQueueOrder].uartQueueCmdFlag = kUART_QUEUE_FLAG;
+        UsartRxQueueOrder = nextOrder;
+        ComUpperRxDataHandle();
+        DMA_ClearFlag(DMA1_Stream2, DMA_FLAG_TCIF2 | DMA_FLAG_FEIF2 | DMA_FLAG_DMEIF2 | DMA_FLAG_TEIF2 | DMA_FLAG_HTIF2);
+        DMA_Cmd(DMA1_Stream2, ENABLE);
+        Uart4_SendData();
+    }
 }
-
-
-//´®¿Ú4·¢ËÍÍê³ÉÖĞ¶Ï
 void DMA1_Stream4_IRQHandler(void)
 {
-	//Çå³ı±êÖ¾
-	if(DMA_GetFlagStatus(DMA1_Stream4,DMA_FLAG_TCIF4)!=RESET)//µÈ´ıDMA1_Steam3´«ÊäÍê³É
+	//å¨“å‘´æ«éå›§ç¹”
+	if(DMA_GetFlagStatus(DMA1_Stream4,DMA_FLAG_TCIF4)!=RESET)//ç»›å¤Šç·ŸDMA1_Steam3æµ¼çŠºç·­ç€¹å±¾åš
 	{ 
-		DMA_Cmd(DMA1_Stream4, DISABLE); //¹Ø±ÕDMA,·ÀÖ¹´¦ÀíÆÚ¼äÓĞÊı¾İ
+		DMA_Cmd(DMA1_Stream4, DISABLE); //éæŠ½æ£´DMA,é—ƒå‰î„›æ¾¶å‹­æ‚Šéˆç†¼æ£¿éˆå¤‹æšŸé¹?
 		SendingFlagUart = USART_DMA_IDLE;
-		DMA_ClearFlag(DMA1_Stream4,DMA_FLAG_TCIF4);//Çå³ıDMA2_Steam7´«ÊäÍê³É±êÖ¾		
+		DMA_ClearFlag(DMA1_Stream4,DMA_FLAG_TCIF4);//å¨“å‘´æ«DMA2_Steam7æµ¼çŠºç·­ç€¹å±¾åšéå›§ç¹”		
 	}
 	while(!USART_GetFlagStatus(UART4, USART_FLAG_TC));
 	delay(1050);
 	RS_485_RX_EN();
 	ToggleLED(LED3);
 }
-//ÉÏÎ»»ú½ÓÊÕÖĞ¶Ï
+//æ¶“å©ç¶…éˆçƒ˜å¸´é€æœµè…‘é‚?
 void UART4_IRQHandler(void)
 {	
-	//ÓÃÓÚÅĞ¶ÏÊÇ·ñ½ÓÊÕÍêÒ»°üÊı¾İ.
+	/* FIX: UART4é¥å“„ç•¾é—€å®å®³é¶ãƒ¦æƒé¢ç›ŒMAéºãƒ¦æ•¹ç€¹å±¾åšæ¶“î…ŸæŸ‡ç¼ç†¶ç«´æ¾¶å‹­æ‚Šé”›å²ƒç¹–é–²å±¼ç¬‰éå¶‰å™¸ç¼ƒç“ºMAç’â„ƒæšŸéŠ†?*/
+	if((UART4->SR & (USART_SR_ORE | USART_SR_NE | USART_SR_FE | USART_SR_PE)) != 0U)
+	{
+		(void)UART4->SR;
+		(void)UART4->DR;
+	}
 	if (USART_GetITStatus(UART4, USART_IT_RXNE)==SET)
 	{
+		(void)UART4->DR;
 		USART_ClearITPendingBit(UART4, USART_IT_RXNE);
-		DMA_Cmd(DMA1_Stream2, DISABLE); //¹Ø±ÕDMA,·ÀÖ¹´¦ÀíÆÚ¼äÓĞÊı¾İ
-		DMA_SetCurrDataCounter(DMA1_Stream2, UART4_RX_BUF_MAX);
-		DMA_Cmd(DMA1_Stream2, ENABLE);     //´ò¿ªDMA,			
 	} 
 }
 
 uint8_t data[64]={0};
-uint8_t len = 0;
 static double mul = 180/32768.0;
 static float Roll,Pitch;
 int16_t BED_XANGLE,BED_YANGLE;
 
 void USART6_IRQHandler(void)
 {
-  if(USART_GetITStatus(USART6, USART_IT_IDLE) != RESET)//½ÓÊÕµ½ÁËÊı¾İ
-	{	
-			USART_ReceiveData(USART6);						
-			Usart6RxNum = USART6_RX_BUF_MAX-DMA_GetCurrDataCounter(DMA2_Stream1);	//Ëã³ö½Ó±¾Ö¡Êı¾İ³¤¶È
-			memcpy(data, Usart6RxBuf, Usart6RxNum);
-			Usart6RxNum = 0;
-			while((data[len] != 0x55)||(data[len+1] != 0x53)){ len++; }
-			if(data[len+1] == 0x53)	
-			{
-         Roll = -(short)(data[len+3]<<8 | data[len+2]);
-				 Roll = Roll*mul;
-									
-				 Pitch = (short)(data[len+5]<<8 | data[len+4]);
-				 Pitch = Pitch*mul;
-
-				 BED_XANGLE = (short)(Roll*10);
-				 BED_YANGLE = (short)(Pitch*10);
-				 usSRegHoldBuf[BEDCurrentXAngle] = (BED_XANGLE>>8);
-				 usSRegHoldBuf[BEDCurrentXAngle+1] = (BED_XANGLE&0xFF);
-				 usSRegHoldBuf[BEDCurrentYAngle] = (BED_YANGLE>>8);
-				 usSRegHoldBuf[BEDCurrentYAngle+1] = (BED_YANGLE&0xFF);
-				 memset(data, 0,33);
-      }
-			USART_ClearITPendingBit(USART6, USART_IT_IDLE);
-			MYDMA_Enable(DMA2_Stream1,USART6_RX_BUF_MAX);  
-	}
+    uint8_t frameOffset = 0;
+    uint16_t frameLen = 0;
+    if(USART_GetITStatus(USART6, USART_IT_IDLE) != RESET)
+    {
+        USART_ReceiveData(USART6);
+        DMA_Cmd(DMA2_Stream1, DISABLE);
+        Usart6RxNum = USART6_RX_BUF_MAX - DMA_GetCurrDataCounter(DMA2_Stream1);
+        frameLen = Usart6RxNum;
+        if(frameLen > sizeof(data))
+        {
+            frameLen = sizeof(data);
+        }
+        memcpy(data, Usart6RxBuf, frameLen);
+        Usart6RxNum = 0;
+        while((frameOffset + 1U) < frameLen)
+        {
+            if((data[frameOffset] == 0x55) && (data[frameOffset + 1U] == 0x53))
+            {
+                break;
+            }
+            frameOffset++;
+        }
+        if((frameOffset + 5U) < frameLen && (data[frameOffset + 1U] == 0x53))
+        {
+            Roll = -(short)(data[frameOffset + 3U] << 8 | data[frameOffset + 2U]);
+            Roll = Roll * mul;
+            Pitch = (short)(data[frameOffset + 5U] << 8 | data[frameOffset + 4U]);
+            Pitch = Pitch * mul;
+            BED_XANGLE = (short)(Roll * 10);
+            BED_YANGLE = (short)(Pitch * 10);
+            usSRegHoldBuf[BEDCurrentXAngle] = (BED_XANGLE >> 8);
+            usSRegHoldBuf[BEDCurrentXAngle + 1] = (BED_XANGLE & 0xFF);
+            usSRegHoldBuf[BEDCurrentYAngle] = (BED_YANGLE >> 8);
+            usSRegHoldBuf[BEDCurrentYAngle + 1] = (BED_YANGLE & 0xFF);
+            gLastUart6FrameTick = gPeriodicTaskTicks50ms;
+            gUart6Online = 1U;
+            memset(data, 0, sizeof(data));
+        }
+        USART_ClearITPendingBit(USART6, USART_IT_IDLE);
+        MYDMA_Enable(DMA2_Stream1, USART6_RX_BUF_MAX);
+    }
 }
-

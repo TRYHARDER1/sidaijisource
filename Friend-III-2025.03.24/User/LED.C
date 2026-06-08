@@ -1,18 +1,18 @@
 /*********************************************************************
- * ÎÄ¼şÃû  £ºled.c
- * ÃèÊö    £ºled Ó¦ÓÃº¯Êı¿â
+ * é‚å›¦æ¬¢éš? é”›æ­­ed.c
+ * é»å¿šå ª    é”›æ­­ed æ´æ—‚æ•¤é‘èŠ¥æšŸæ´?
  *          
- * ÊµÑéÆ½Ì¨£º»ùÓÚSTM32F107VCT6 ¿ª·¢°å
- * Ó²¼şÁ¬½Ó£º-----------------
+ * ç€¹ç‚ºç™éªå†²å½´é”›æ°¬ç†€æµœå¶´TM32F107VCT6 å¯®â‚¬é™æˆæ¾˜
+ * çº­îƒ¿æ¬¢æ©ç‚´å¸´é”›?----------------
  *          |   PE13 - LED1   |
  *          |   PE14 - LED2   |
  *          |   PE15 - LED3   |
  *           ----------------- 
- * ¿â°æ±¾  £ºV1.2.1 		
+ * æ´æ’¶å¢—éˆ? é”›æ­1.2.1 		
 ***********************************************************************/
 #include "main.h"
 
-/***************  ÅäÖÃÒºÑ¹¿ØÖÆÓÃµ½µÄI/O¿Ú *******************/
+/***************  é–°å¶‡ç–†å¨‘æ’å¸‡éºÑƒåŸ—é¢ã„¥åŸŒé¨å‡¦/Oé™?*******************/
 
 //KI test
 /* KI1 -> PA8  KI2 -> PD2  KI3 -> PD3  KI4 -> PD4 */
@@ -26,7 +26,7 @@
 #define KI4_PIN  GPIO_Pin_2
 
 
-/* ¸ßÎ»×Ö½ÚµÄCRC Öµ*/
+/* æ¥‚æ¨¹ç¶…ç€›æ¥„å¦­é¨å‡œRC éŠ?/
 static const uint8_t aucCRCHi[] = {
     0x00, 0xC1, 0x81, 0x40, 0x01, 0xC0, 0x80, 0x41, 0x01, 0xC0, 0x80, 0x41,
     0x00, 0xC1, 0x81, 0x40, 0x01, 0xC0, 0x80, 0x41, 0x00, 0xC1, 0x81, 0x40,
@@ -52,7 +52,7 @@ static const uint8_t aucCRCHi[] = {
     0x00, 0xC1, 0x81, 0x40
 };
 
-/* µÍÎ»×Ö½ÚµÄCRC Öµ*/
+/* æµ£åºç¶…ç€›æ¥„å¦­é¨å‡œRC éŠ?/
 static const uint8_t aucCRCLo[] = {
     0x00, 0xC0, 0xC1, 0x01, 0xC3, 0x03, 0x02, 0xC2, 0xC6, 0x06, 0x07, 0xC7,
     0x05, 0xC5, 0xC4, 0x04, 0xCC, 0x0C, 0x0D, 0xCD, 0x0F, 0xCF, 0xCE, 0x0E,
@@ -93,7 +93,9 @@ usMBCRC16( uint8_t * pucFrame, uint8_t usLen )
     }
     return ( uint16_t )( ucCRCHi << 8 | ucCRCLo );
 }
-//å†™å•ä¸ªå¯„å­˜å™¨ï¼Œå°†æ•°æ®SVå†™å…¥RegAddrå¯„å­˜å™¨ä¸­
+
+extern uint8_t OLDZzzGear, OLDFzzGear, OLDPedal, OLDHrest;
+//é–¸æ„­ç‘¥å®•ç†¸ç¨‰é¡å‹­æ§‘éæ¶™Ãªå¨…æ—æ•çç•Œæ®ºé–ºä½ºå¢—å®“ä¸¼Vé–¸æ„­ç‘¥é™å“›egAddréé›å«¬é¡ã„©å´³éŠŠã‚ˆå¬
 void ProcessBuff(uint8_t Addr,uint16_t RegAddr,uint16_t SV)
 {
 	uint16_t TempCRC;
@@ -132,22 +134,22 @@ int KI_Configuration(void)
     GPIO_Init(KI4_PORT,&GPIO_InitStructure);
     return 0;
 }
-//»ñÈ¡Òı½ÅkiÒı½Å×´Ì¬
+//é‘¾å³°å½‡å¯®æ›¡å‰¼kiå¯®æ›¡å‰¼é˜èˆµâ‚¬?
 /* KI1 -> PA8  KI2 -> PD2  KI3 -> PD3  KI4 -> PD4 */
 u8 GetKI(u8 ki_num)
 {
     u8 ret = 0;
     switch(ki_num)
     {
-        case KI1:ret = GPIO_ReadInputDataBit(KI1_PORT,KI1_PIN);break;//¶ÁÈ¡KI1Òı½Å×´Ì¬
-        case KI2:ret = GPIO_ReadInputDataBit(KI2_PORT,KI2_PIN);break;//¶ÁÈ¡KI2Òı½Å×´Ì¬
-        case KI3:ret = GPIO_ReadInputDataBit(KI3_PORT,KI3_PIN);break;//¶ÁÈ¡KI3Òı½Å×´Ì¬
-        case KI4:ret = GPIO_ReadInputDataBit(KI4_PORT,KI4_PIN);break;//¶ÁÈ¡KI4Òı½Å×´Ì¬
+        case KI1:ret = GPIO_ReadInputDataBit(KI1_PORT,KI1_PIN);break;//ç’‡è¯²å½‡KI1å¯®æ›¡å‰¼é˜èˆµâ‚¬?
+        case KI2:ret = GPIO_ReadInputDataBit(KI2_PORT,KI2_PIN);break;//ç’‡è¯²å½‡KI2å¯®æ›¡å‰¼é˜èˆµâ‚¬?
+        case KI3:ret = GPIO_ReadInputDataBit(KI3_PORT,KI3_PIN);break;//ç’‡è¯²å½‡KI3å¯®æ›¡å‰¼é˜èˆµâ‚¬?
+        case KI4:ret = GPIO_ReadInputDataBit(KI4_PORT,KI4_PIN);break;//ç’‡è¯²å½‡KI4å¯®æ›¡å‰¼é˜èˆµâ‚¬?
         default:break;
     }
     return ret;
 }
-/*ÒºÑ¹¸×µç»úÇı¶¯Æ÷485µØÖ·
+/*å¨‘æ’å¸‡ç¼‚å“¥æ•¸éˆæ´ªâ”é”ã„¥æ«’485é¦æ¿æ½ƒ
 YYGM_ADDR 0x01
 YYlen 8
 OUT1_PIN  PE10
@@ -158,7 +160,7 @@ OUT5_PIN  PE4
 OUT6_PIN  PE1
 OUT7_PIN  PB6
 OUT8_PIN  PD7*/
-//ÅäÖÃ°Ë¸öÒı½ÅÎªÒºÑ¹¸×µç»úÊä³öÄ£Ê½
+//é–°å¶‡ç–†éî‚¡é‡œå¯®æ›¡å‰¼æ¶“çƒ˜æ«é˜å¬¬å‡ é¢å«æº€æˆæ’³åš­å¦¯â€³ç´¡
 int KO_Config(void)
 {
 		GPIO_InitTypeDef GPIO_InitStructure;
@@ -196,8 +198,8 @@ int KO_Config(void)
     return 0;
 }
 /*
-µ±ko_numÇÒdata=Bit_RESETÍ¬Ê±³ÉÁ¢£¬Ö´ĞĞko_numÒı½ÅÖÃ0
-µ±ko_numÇÒdata=Bit_SETÍ¬Ê±³ÉÁ¢£¬Ö´ĞĞko_numÒı½ÅÖÃ1
+è¤°æ†o_numæ¶“æ”„ata=Bit_RESETéšå±¾æ¤‚é´æ„®ç›é”›å±¾å¢½ç›å®¬o_numå¯®æ›¡å‰¼ç¼ƒ?
+è¤°æ†o_numæ¶“æ”„ata=Bit_SETéšå±¾æ¤‚é´æ„®ç›é”›å±¾å¢½ç›å®¬o_numå¯®æ›¡å‰¼ç¼ƒ?
 */
 void OutPut(u8 ko_num,u8 data)
 {
@@ -215,19 +217,80 @@ void OutPut(u8 ko_num,u8 data)
     }
 }
 
-//·¢ËÍËÙ¶È¸øÒºÑ¹¸×µç»úÇı¶¯Æ÷ 
+//é™æˆ¦â‚¬ä¾€â‚¬ç†·å®³ç¼æ¬æ«é˜å¬¬å‡ é¢å«æº€æ¤¹åå§©é£?
 void SetYYGMSpd(int16_t pwm)
 {  
-		//Óëµç»úÇı¶¯Æ÷Í¨ĞÅ²ÉÓÃRS485Í¨ÓÃĞ­Òé
+		//æ¶“åº£æ•¸éˆæ´ªâ”é”ã„¥æ«’é–«æ°«ä¿Šé–²å›©æ•¤RS485é–«æ°±æ•¤é—å¿šî†…
 		ProcessBuff(YYGM_ADDR, NS_REG_SETSPEED,pwm*10);
-		//Ê¹ÓÃ´®¿Ú3·¢ËÍÊı¾İRS485_sentbuff[8]={0x01,0x06,0x00,0x40,0x03,0xE8,0x00,0x00};YYlen 8
+		//æµ£è·¨æ•¤æ¶“æ’å½›3é™æˆ¦â‚¬ä½¹æšŸé¹ç”ŠS485_sentbuff[8]={0x01,0x06,0x00,0x40,0x03,0xE8,0x00,0x00};YYlen 8
+		CancelPendingRs485Read();
 		RS485_Motor_Send( RS485_sentbuff, YYlen);
 		CMSentState = 0x08;
 		//while(CMSentState != CMRecState);
 }
 
-//Í£Ö¹´²ÌåÉı½µÔË¶¯   ´Ëº¯ÊıĞèÒª¸ù¾İ¾ÙÉıÏµÍ³ĞŞ¸Ä
-//ÒºÑ¹µç»úÇı¶¯Æ÷Òı½ÅÖÃ0£¬½«µç»úÇı¶¯ËÙ¶ÈÖÃ0
+static void ClearAllMotionRegisters(void)
+{
+	usSRegHoldBuf[BEDRunControl] = CMD_BED_STOP;
+	usSRegHoldBuf[BEDZZZControl] = 0U;
+	usSRegHoldBuf[BEDFZZControl] = 0U;
+	usSRegHoldBuf[BEDPedalOrder] = 0U;
+	usSRegHoldBuf[BEDHeadrestOrder] = 0U;
+}
+
+static void SafeStopAllMotion(void)
+{
+	ClearAllMotionRegisters();
+
+	if(OLDRUNCMD != CMD_BED_STOP)
+	{
+		StopBedRun();
+		OLDRUNCMD = CMD_BED_STOP;
+		return;
+	}
+
+	if(OLDZzzGear != 0U)
+	{
+		ProcessBuff(ZZZ_ADDR, NS_REG_SETSPEED, 0);
+		CancelPendingRs485Read();
+		RS485_Motor_Send(RS485_sentbuff, YYlen);
+		OLDZzzGear = 0U;
+		CMSentState = 0x09;
+		return;
+	}
+
+	if(OLDFzzGear != 0U)
+	{
+		ProcessBuff(FZZ_ADDR, REG_SETFREQ, 0);
+		CancelPendingRs485Read();
+		RS485_Motor_Send(RS485_sentbuff, YYlen);
+		OLDFzzGear = 0U;
+		CMSentState = 0x0A;
+		return;
+	}
+
+	if(OLDPedal != 0U)
+	{
+		ProcessBuff(PED_ADDR, 0x007E, 0);
+		CancelPendingRs485Read();
+		RS485_Motor_Send(RS485_sentbuff, YYlen);
+		OLDPedal = 0U;
+		CMSentState = 0x0B;
+		return;
+	}
+
+	if(OLDHrest != 0U)
+	{
+		ProcessBuff(HRE_ADDR, 0x007F, 0);
+		CancelPendingRs485Read();
+		RS485_Motor_Send(RS485_sentbuff, YYlen);
+		OLDHrest = 0U;
+		CMSentState = 0x0C;
+	}
+}
+
+//é‹æ»„î„›æ´å©ç¶‹é—å›¬æª·æ©æ„¬å§©   å§ã‚…åš±éä¼´æ¸¶ç‘•ä½¹ç‰´é¹î†»å¦‡é—å›©éƒ´ç¼ç†¶æ…¨é€?
+//å¨‘æ’å¸‡é¢å«æº€æ¤¹åå§©é£ã„¥ç´©é‘´æ°±ç–†0é”›å±½çš¢é¢å«æº€æ¤¹åå§©é–«ç†·å®³ç¼ƒ?
 void StopBedRun(void)
 {
     OutPut(OUT1,0);
@@ -241,7 +304,7 @@ void StopBedRun(void)
     SetYYGMSpd(0);
 }
 
-//ÉèÖÃ´²ÌåÉÏÉı		´Ëº¯ÊıĞèÒª¸ù¾İ¾ÙÉıÏµÍ³ĞŞ¸ÄËÙ¶È
+//ç’å‰§ç–†æ´å©ç¶‹æ¶“å©‚å´Œ		å§ã‚…åš±éä¼´æ¸¶ç‘•ä½¹ç‰´é¹î†»å¦‡é—å›©éƒ´ç¼ç†¶æ…¨é€å½’â‚¬ç†·å®³
 void SetBedRise(void)
 { 
     OutPut(OUT3,1);
@@ -252,7 +315,7 @@ void SetBedRise(void)
 	SetYYGMSpd(usSRegHoldBuf[BEDUpPWM]);
 }
 
-//ÉèÖÃ´²ÌåÏÂ½µ    ´Ëº¯ÊıĞèÒª¸ù¾İ¾ÙÉıÏµÍ³ĞŞ¸Ä
+//ç’å‰§ç–†æ´å©ç¶‹æ¶“å¬®æª·    å§ã‚…åš±éä¼´æ¸¶ç‘•ä½¹ç‰´é¹î†»å¦‡é—å›©éƒ´ç¼ç†¶æ…¨é€?
 void SetBedFall(void)
 {
     OutPut(OUT3,1);
@@ -263,10 +326,10 @@ void SetBedFall(void)
 	SetYYGMSpd(usSRegHoldBuf[BEDDownPWM]);
 }
 
-//ÉèÖÃ´²ÌåÎ²µÍ     ´Ëº¯ÊıĞèÒª¸ù¾İ¾ÙÉıÏµÍ³ĞŞ¸Ä
+//ç’å‰§ç–†æ´å©ç¶‹çå¥ç¶†     å§ã‚…åš±éä¼´æ¸¶ç‘•ä½¹ç‰´é¹î†»å¦‡é—å›©éƒ´ç¼ç†¶æ…¨é€?
 void SetBedTailDown(void)
 {
-	OutPut(OUT2,1);          //´²Î²µÍ
+	OutPut(OUT2,1);          //æ´å©‚ç†¬æµ£?
     OutPut(OUT6,1);
 	OutPut(OUT4,1);
     OutPut(OUT8,0);
@@ -274,7 +337,7 @@ void SetBedTailDown(void)
 	SetYYGMSpd(usSRegHoldBuf[BEDHeadUpPWM]);	
 }
 
-//ÉèÖÃ´²ÌåÍ·µÍ      ´Ëº¯ÊıĞèÒª¸ù¾İ¾ÙÉıÏµÍ³ĞŞ¸Ä
+//ç’å‰§ç–†æ´å©ç¶‹æ¾¶ç¿ ç¶†      å§ã‚…åš±éä¼´æ¸¶ç‘•ä½¹ç‰´é¹î†»å¦‡é—å›©éƒ´ç¼ç†¶æ…¨é€?
 void SetBedHeadDown(void)
 {
     OutPut(OUT2,1);
@@ -285,10 +348,10 @@ void SetBedHeadDown(void)
 	SetYYGMSpd(usSRegHoldBuf[BEDTailUpPWM]);
 }
 
-//ÉèÖÃ´²Ìå×óÇã   ´Ëº¯ÊıĞèÒª¸ù¾İ¾ÙÉıÏµÍ³ĞŞ¸Ä
+//ç’å‰§ç–†æ´å©ç¶‹å®¸ï¹€â‚¬?  å§ã‚…åš±éä¼´æ¸¶ç‘•ä½¹ç‰´é¹î†»å¦‡é—å›©éƒ´ç¼ç†¶æ…¨é€?
 void SetBedLeft(void)
 {
-    OutPut(OUT1,1);          //´²×óÇã
+    OutPut(OUT1,1);          //æ´å©‚ä¹éŠ?
     OutPut(OUT5,1);
     OutPut(OUT4,0);
     OutPut(OUT8,1);
@@ -296,10 +359,10 @@ void SetBedLeft(void)
 	SetYYGMSpd(usSRegHoldBuf[BEDLeftLowPWM]);	
 }
 
-//ÉèÖÃ´²ÌåÓÒÇã   ´Ëº¯ÊıĞèÒª¸ù¾İ¾ÙÉıÏµÍ³ĞŞ¸Ä
+//ç’å‰§ç–†æ´å©ç¶‹é™å†²â‚¬?  å§ã‚…åš±éä¼´æ¸¶ç‘•ä½¹ç‰´é¹î†»å¦‡é—å›©éƒ´ç¼ç†¶æ…¨é€?
 void SetBedRight(void)
 {
-    OutPut(OUT1,1);          //´²ÓÒÇã
+    OutPut(OUT1,1);          //æ´å©‚å½¸éŠ?
     OutPut(OUT5,1);
     OutPut(OUT4,1);
     OutPut(OUT8,0);
@@ -399,23 +462,23 @@ static _ADC ADC_Data[ADC_ChannelNum];
 
 u16 GetADC(ADC_TypeDef* ADCx)
 {
-	//Èí¼şÆô¶¯ADC×ª»»
+	//æîˆ™æ¬¢éšîˆšå§©ADCæî„å´²
 	ADC_SoftwareStartConv(ADC1);
-	//ADC_FLAG_EOCÊÇADC×ª»»³É¹¦µÄ±êÖ¾£¬Èç¹û×ª»»Íê³É·µ»Øset
+	//ADC_FLAG_EOCé„ç–‰DCæî„å´²é´æ„¬å§›é¨å‹¬çˆ£è¹‡æ¥‹ç´æ¿¡å‚›ç‰æî„å´²ç€¹å±¾åšæ©æ–¿æ´–set
 	while(!ADC_GetFlagStatus(ADC1, ADC_FLAG_EOC ));
-	// Çå³ı×ª»»½áÊø±êÖ¾£¬ÎªÏÂÒ»´Î×ª»»×ö×¼±¸
+	// å¨“å‘´æ«æî„å´²ç¼æ’´æ½«éå›§ç¹”é”›å±¼è´Ÿæ¶“å¬©ç«´å¨†Â¤æµ†é¹ãˆ ä»›é‘å——î˜¬
 	ADC_ClearFlag(ADC1, ADC_FLAG_EOC );
-	// ·µ»Ø×ª»»ºóµÄÊı×ÖÖµ
+	// æ©æ–¿æ´–æî„å´²éšåº£æ®‘éæ¿ç“§éŠ?
 	return ADC_GetConversionValue(ADC1);
 }
 
-//10msÆô¶¯Ò»´ÎAD×ª»»   µ±AD×ª»»Íê³Éºó½øĞĞÒ»´ÎADÆ½»¬ÂË²¨¼ÆËã   °ÑÂË²¨ºóµÄÊı¾İ¸üĞÂµ½¼Ä´æÆ÷ÖĞ
+//10mséšîˆšå§©æ¶“â‚¬å¨†î“‡Dæî„å´²   è¤°æ‚Dæî„å´²ç€¹å±¾åšéšåº¤ç¹˜ç›å±¼ç«´å¨†î“‡Déªè™«ç²¦å©Šã‚†å°ç’ï¼„ç•»   é¶å©ƒæŠ¤å¨‰ãˆ æ‚—é¨å‹¬æšŸé¹î†½æ´¿é‚æ¿åŸŒç€µå‹«ç“¨é£ã„¤è…‘
 void ADC_Convert(void)
 {
 	 u8 i,j;
    s32 temp = 0;
-   u16 tempdata = 0,currentbase;
-	 ADC_Data[i].ADC_Sum = 0;//iÎ´½øĞĞ³õÊ¼»¯£¬¿ÉÄÜ»á³öÏÖbug
+   s32 currentbase = 0;
+   u16 tempdata = 0;
 	
 	 /* Start ADC1 Software Conversion */
 	 /*
@@ -424,6 +487,8 @@ void ADC_Convert(void)
      */
 	 for(i=0;i<ADC_ChannelNum;i++)
     {    
+      /* FIX: å§£å¿é‡œé–«æ°¶äº¾æ©æ¶˜å†é–²å›¨ç‰±é“å¶…å›é’æ¿†îé–æ «ç–®ç’â€³â‚¬ç¡·ç´é–¬å®å¤éˆî„åµæ¿®å¬ªå¯²ç»±ãˆ ç´©ç“’å©„æ™«éŠ†?*/
+      ADC_Data[i].ADC_Sum = 0;
       for(j=0;j<ADC_FilterNum;j++)
       {
        ADC_Data[i].ADC_RawData[j] = GetADC(ADC1);
@@ -446,14 +511,18 @@ void ADC_Convert(void)
 		 ADC_Data[0].ADC_Sum += ADC_Data[0].ADC_RawData[i];
 	 }
                        
-     //°ÑÂË²¨µÃµ½µÄÊı¾İ´òÓ¡³öÀ´
+     //é¶å©ƒæŠ¤å¨‰ãˆ ç·±é’æ‰®æ®‘éç‰ˆåµéµæ’³åµƒé‘çƒ˜æ½µ
      temp = (ADC_Data[0].ADC_Sum)/(ADC_FilterNum-10);
-	 currentbase = (u16)((temp*0.080566)+0.5)-7;//×ª»»³Émm
+	 currentbase = (s32)((temp*0.080566)+0.5) - 7;//æî„å´²é´æ—m
+   if(currentbase < 0)
+   {
+     currentbase = 0;
+   }
      usSRegHoldBuf[BEDHeightOriginal] = (currentbase>>8)&0xFF;
 	 usSRegHoldBuf[BEDHeightOriginal+1] = currentbase&0xFF;
 	 
 }
-//¸ß¶È´«¸ĞÆ÷£¨Í¨¹ı ADC ²É¼¯Ä£ÄâĞÅºÅ£©µÄ³õÊ¼»¯ÅäÖÃº¯Êı£¬Ö÷Òª¹¦ÄÜÊÇ³õÊ¼»¯ ADC1 ÍâÉèºÍ¶ÔÓ¦Òı½Å£¬ÎªºóĞøµÄ¸ß¶ÈÊı¾İ²É¼¯×ö×¼±¸¡£
+//æ¥‚æ¨ºå®³æµ¼çŠ³åŠ…é£îŸ’ç´™é–«æ°³ç¹ƒ ADC é–²å›¬æ³¦å¦¯â„ƒå«™æ·‡â€³å½¿é”›å¤Œæ®‘é’æ¿†îé–æ ­å¤ç¼ƒî†¼åš±éå¸®ç´æ¶“æ˜î›¦é”ç†»å…˜é„îˆšåµæ¿®å¬ªå¯² ADC1 æ¾¶æ ¬î†•éœå±½î‡®æ´æ–¿ç´©é‘´æ°¾ç´æ¶“å“„æ‚—ç¼î… æ®‘æ¥‚æ¨ºå®³éç‰ˆåµé–²å›¬æ³¦é‹æ°¬å™¯æ¾¶å›¥â‚¬?
 int HeightSensor_Config(void)
 {
     ADC_InitTypeDef       ADC_InitStructure;
@@ -466,7 +535,7 @@ int HeightSensor_Config(void)
         memset(ADC_Data[i].ADC_RawData,0,ADC_FilterNum);
     }
     
-	/* Ê¹ÄÜÍâÉèÊ±ÖÓ */
+	/* æµ£èƒ¯å…˜æ¾¶æ ¬î†•éƒå •æŒ“ */
 		RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOA, ENABLE);
 		RCC_APB2PeriphClockCmd(RCC_APB2Periph_ADC1, ENABLE);
 			
@@ -477,13 +546,13 @@ int HeightSensor_Config(void)
     
     /****************************************************************************   
 	  PCLK2 = HCLK / 2 
-	  ÏÂÃæÑ¡ÔñµÄÊÇ2·ÖÆµ
+	  æ¶“å¬®æ½°é–«å¤‹å«¨é¨å‹¬æ§¸2é’å—›î•¶
 	  ADCCLK = PCLK2 /8 = HCLK / 8 = 168 / 8 = 21M
-      ADC²ÉÑùÆµÂÊ£º Sampling Time + Conversion Time = 480 + 12 cycles = 492cyc
-                    Conversion Time = 21MHz / 492cyc = 42.6ksps.    ÕâÀï²»¶Ô  ĞèÒªÖØĞÂ¼ÆËã
+      ADCé–²å›¨ç‰±æ£°æˆ å·¼é”›?Sampling Time + Conversion Time = 480 + 12 cycles = 492cyc
+                    Conversion Time = 21MHz / 492cyc = 42.6ksps.    æ©æ¬“å™·æ¶“å¶…î‡®  é—‡â‚¬ç‘•ä¾€å™¸é‚æ‹Œî…¸ç» ?
 	*****************************************************************************/
     
-	/* ADC Common ÅäÖÃ ----------------------------------------------------------*/
+	/* ADC Common é–°å¶‡ç–† ----------------------------------------------------------*/
     ADC_CommonInitStructure.ADC_Mode = ADC_Mode_Independent;
     ADC_CommonInitStructure.ADC_Prescaler = ADC_Prescaler_Div8;
     ADC_CommonInitStructure.ADC_DMAAccessMode = ADC_DMAAccessMode_Disabled;
@@ -511,56 +580,61 @@ int HeightSensor_Config(void)
 
 uint8_t OLDRUNCMD = 0,OLDZzzGear = 0,OLDFzzGear = 0,OLDPedal = 0,OLDHrest = 0; 
 const int16_t MotorFreq[]={0,300,500,700,900,1100,1300,1500,1700,1900};
+#define FZZ_GEAR_LEVELS ((uint8_t)(sizeof(MotorFreq) / sizeof(MotorFreq[0])))
 
 void BedRunCtrl(void)
 {
-		uint8_t Emerg,RUNCMD,ZzzGear,FzzGear,Pedal,Hrest;	
-		Emerg = usSRegHoldBuf[BEDEmergency];	// ¼±Í£Ö¸Áî£¨0=Õı³££¬·Ç0=¼±Í££©
-		RUNCMD = usSRegHoldBuf[BEDRunControl];	// ´²ÌåÔËĞĞÖ¸Áî£¨Í£Ö¹/ÉÏÉı/ÏÂ½µµÈ£©
-		ZzzGear = usSRegHoldBuf[BEDZZZControl];	// ZZZµç»úµµÎ»£¨Èç´²Í·/´²Î²µç»ú£©
-		FzzGear = usSRegHoldBuf[BEDFZZControl];	// FZZµç»úµµÎ»£¨ÈçÇãĞ±µç»ú£©
-		Pedal =	usSRegHoldBuf[BEDHeadrestOrder];// Ì¤°å¿ØÖÆÖ¸Áî
-		Hrest =	usSRegHoldBuf[BEDPedalOrder];	// Í·Õí¿ØÖÆÖ¸Áî
+	uint8_t Emerg,RUNCMD,ZzzGear,FzzGear,Pedal,Hrest,HardwareSafe;
+
+	Emerg = usSRegHoldBuf[BEDEmergency];
+	RUNCMD = usSRegHoldBuf[BEDRunControl];
+	ZzzGear = usSRegHoldBuf[BEDZZZControl];
+	FzzGear = usSRegHoldBuf[BEDFZZControl];
+	/* FIX: éŸªå¿”æ¾˜/æ¾¶å­˜ç‚ç€µå‹«ç“¨é£ã„¦æ§§çå‹­ç±‚å§ï½ƒâ‚¬?*/
+	Pedal = usSRegHoldBuf[BEDPedalOrder];
+	Hrest = usSRegHoldBuf[BEDHeadrestOrder];
+	HardwareSafe = (GetKI(KI1) == 0U);
 	/*
-	CMD_BED_STOP = 0,        //´²ÌåÍ£Ö¹
-	CMD_BED_RISE,          //´²ÌåÉÏÉı
-	CMD_BED_FALL,          //´²ÌåÏÂ½µ
-	CMD_BED_HEAD_UP,       //´²Í·Éı
-	CMD_BED_HEAD_LOW,      //´²Í·µÍ
-	CMD_BED_LEFT,          //´²Ìå×óÇã
-	CMD_BED_RIGHT,         //´²ÌåÓÒÇã
+	CMD_BED_STOP = 0,        //æ´å©ç¶‹é‹æ»„î„›
+	CMD_BED_RISE,          //æ´å©ç¶‹æ¶“å©‚å´Œ
+	CMD_BED_FALL,          //æ´å©ç¶‹æ¶“å¬®æª·
+	CMD_BED_HEAD_UP,       //æ´å©‚ã”é—?
+	CMD_BED_HEAD_LOW,      //æ´å©‚ã”æµ£?
+	CMD_BED_LEFT,          //æ´å©ç¶‹å®¸ï¹€â‚¬?
+	CMD_BED_RIGHT,         //æ´å©ç¶‹é™å†²â‚¬?
 }_BedDriveMode;*/
-		if((Emerg==0)||(GetKI(KI1)==0))
+	/* FIX: æîˆ™æ¬¢é¬ãƒ¥ä» éŠ†ä¾€â‚¬æ°«ä¿Šé–¾æçŸ¾éœå²€â€–æµ è·ºç•¨éã„©æ‘¼é–®èŠ¥î„œç”¯å‘Šæ¤‚é”›å±¾å¢ éä½½î†æ©æ„¬å§©éŠ†?*/
+	if((Emerg == 0U) && HardwareSafe && (gUpperCommLost == 0U))
 		{
-			if(OLDRUNCMD != RUNCMD)//ÀúÊ·Ö¸ÁîÓëĞÂÖ¸ÁîĞèÒª²»Í¬Ê±²Å»áÖ´ĞĞ
+			if(OLDRUNCMD != RUNCMD)//é˜å——å½¶é¸å›¦æŠ¤æ¶“åº¢æŸŠé¸å›¦æŠ¤é—‡â‚¬ç‘•ä½·ç¬‰éšå±¾æ¤‚éµå¶„ç´°éµÑ†î”‘
 			{
 				switch(RUNCMD)
 				{
-					case CMD_BED_STOP://ÎÊÌâ1ÉÏ·¢¼±Í££¬ÏÂÎ»»ú²»ÏìÓ¦
+					case CMD_BED_STOP://é—‚î‡€î•½1æ¶“å©‚å½‚é¬ãƒ¥ä» é”›å±¼ç¬…æµ£å¶†æº€æ¶“å¶…æ·æ´?
 					{
 						StopBedRun();       
 					}break;
-					case CMD_BED_RISE://´²ÌåÉÏÉı
+					case CMD_BED_RISE://æ´å©ç¶‹æ¶“å©‚å´Œ
 					{
 						SetBedRise();
 					}break;	
-					case CMD_BED_FALL: //´²ÌåÏÂ½µ
+					case CMD_BED_FALL: //æ´å©ç¶‹æ¶“å¬®æª·
 					{
 						SetBedFall();
 					}break;	
-					case CMD_BED_HEAD_UP:              //´²Í·Éı//ÊÖ¶¯´²Î²µÍ
+					case CMD_BED_HEAD_UP:              //æ´å©‚ã”é—?/éµå¬ªå§©æ´å©‚ç†¬æµ£?
 					{
 						SetBedTailDown();
 					}break;
-					case CMD_BED_HEAD_LOW:        //´²Í·µÍ //ÊÖ¶¯´²Í·µÍ
+					case CMD_BED_HEAD_LOW:        //æ´å©‚ã”æµ£?//éµå¬ªå§©æ´å©‚ã”æµ£?
 					{
 						SetBedHeadDown();
 					}break;
-					case CMD_BED_LEFT: //´²Ìå×óÇã
+					case CMD_BED_LEFT: //æ´å©ç¶‹å®¸ï¹€â‚¬?
 					{
 						SetBedLeft();
 					}break;
-					case CMD_BED_RIGHT:  //´²ÌåÓÒÇã
+					case CMD_BED_RIGHT:  //æ´å©ç¶‹é™å†²â‚¬?
 					{
 						SetBedRight();
 					}break;
@@ -570,18 +644,25 @@ void BedRunCtrl(void)
 			}
 			else if(ZzzGear != OLDZzzGear)
 			{
-				// 1. ¹¹½¨ModbusĞ´¼Ä´æÆ÷Ö¡£ºµØÖ·ZZZ_ADDR£¬¼Ä´æÆ÷NS_REG_SETSPEED£¬ÖµZzzGear
+				// 1. é‹å‹«ç¼“Modbuséæ¬ç˜ç€›æ¨ºæ«’ç”¯Ñç´°é¦æ¿æ½ƒZZZ_ADDRé”›å±½ç˜ç€›æ¨ºæ«’NS_REG_SETSPEEDé”›å±½â‚¬ç³§zzGear
 				ProcessBuff(ZZZ_ADDR, NS_REG_SETSPEED,ZzzGear);
-				// 2. Í¨¹ıRS485·¢ËÍÖ¡£¨YYlenÊÇÖ¡³¤¶È£¬ĞèÈ·ÈÏÊÇ·ñÎª8×Ö½Ú£¬¶ÔÓ¦Modbus 0x06¹¦ÄÜÂë£©
+				// 2. é–«æ°³ç¹ƒRS485é™æˆ¦â‚¬ä½¸æŠšé”›åœ·Ylené„îˆšæŠšé—€å®å®³é”›å²„æ¸¶çº­î†¿î…»é„îˆšæƒæ¶“?ç€›æ¥„å¦­é”›å±½î‡®æ´æ“¬odbus 0x06é”ç†»å…˜é®ä¾Šç´š
+				CancelPendingRs485Read();
 				RS485_Motor_Send( RS485_sentbuff, YYlen);
-				// 3. ¸üĞÂÀúÊ·µµÎ»£¬¼ÇÂ¼·¢ËÍ×´Ì¬
+				// 3. é‡å­˜æŸŠé˜å——å½¶å¦—ï½„ç¶…é”›å²ƒî†‡è¤°æ›å½‚é–«ä½ºå§¸é¬?
 				OLDZzzGear = ZzzGear;
-				// ±ê¼ÇZZZµç»úÖ¸ÁîÒÑ·¢ËÍ£¨ÓÃÓÚ×´Ì¬·´À¡£©
+				// éå›ªî†‡ZZZé¢å«æº€é¸å›¦æŠ¤å®¸æ’å½‚é–«ä¾Šç´™é¢ã„¤ç°¬é˜èˆµâ‚¬ä½¸å¼½æ££å ¬ç´š
 				CMSentState = 0x09;
 			}
 			else if(FzzGear != OLDFzzGear)
 			{
+				if(FzzGear >= FZZ_GEAR_LEVELS)
+				{
+					FzzGear = 0U;
+					usSRegHoldBuf[BEDFZZControl] = 0U;
+				}
 				ProcessBuff(FZZ_ADDR,REG_SETFREQ,MotorFreq[FzzGear]*2);
+				CancelPendingRs485Read();
 				RS485_Motor_Send( RS485_sentbuff, YYlen);
 				OLDFzzGear = FzzGear;
 				CMSentState = 0x0A;
@@ -589,6 +670,7 @@ void BedRunCtrl(void)
 			else if(Pedal != OLDPedal)
 			{
 				ProcessBuff(PED_ADDR,0x007E,Pedal);
+				CancelPendingRs485Read();
 				RS485_Motor_Send( RS485_sentbuff, YYlen);
 				OLDPedal = Pedal;
 				CMSentState = 0x0B;
@@ -596,6 +678,7 @@ void BedRunCtrl(void)
 			else if(Hrest != OLDHrest)
 			{
 				ProcessBuff(HRE_ADDR,0x007F,Hrest);
+				CancelPendingRs485Read();
 				RS485_Motor_Send( RS485_sentbuff, YYlen);
 				OLDHrest = Hrest; 
 				CMSentState = 0x0C;
@@ -603,26 +686,7 @@ void BedRunCtrl(void)
 	  }
 		else 
 		{
-			if(OLDRUNCMD != CMD_BED_STOP) StopBedRun(); 
-			else if(OLDZzzGear != 0)
-			{
-				ProcessBuff(ZZZ_ADDR, NS_REG_SETSPEED,0);
-				RS485_Motor_Send( RS485_sentbuff, YYlen);
-			}
-			else if(OLDFzzGear != 0)
-			{
-				ProcessBuff(FZZ_ADDR,REG_SETPWM,0);
-				RS485_Motor_Send( RS485_sentbuff, YYlen);	
-			}
-			else if(OLDPedal != 0)
-			{
-				ProcessBuff(PED_ADDR,0x007E,0);
-				RS485_Motor_Send( RS485_sentbuff, YYlen);	
-			}
-			else if(OLDHrest != 0)
-			{
-				ProcessBuff(HRE_ADDR,0x007F,0);
-				RS485_Motor_Send( RS485_sentbuff, YYlen);
-			}			
+			/* FIX: é¬ãƒ¥ä» /é–«æ°«ä¿Šæ¶“ãˆ ã‘éƒå‰æ•±æ¶“å¬©ç¶…éˆè½°å¯Œé”ã„¥ç•¬é´æ„¬åé–¾æçŸ¾é‹æ»„æº€éŠ†?*/
+			SafeStopAllMotion();
 		}	  
 }
